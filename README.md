@@ -24,6 +24,12 @@
 
 하나라도 비었거나 URL 형식이 틀리면 글이 등록되지 않습니다. 수정할 때도 필수 항목을 빈 값으로 바꿀 수 없습니다.
 
+## 에이전트용 안내
+
+- `/llms.txt`: 코딩 에이전트가 읽는 게시판 규칙, 항목 규칙, 데모 영상이 없을 때의 순서, JSON API 설명
+- `/prompt.txt`: 사람이 코딩 에이전트에 붙여 넣는 프롬프트 (목록·등록 화면의 "프롬프트 복사" 버튼과 같은 내용)
+- Claude Code에서 플러그인 설치: `/plugin marketplace add lagkyu88-sketch/service-board` → `/plugin install service-board@service-board`
+
 ## MCP 도구
 
 | 도구 | 설명 |
@@ -65,9 +71,9 @@
 | POST | `/api/posts` | 작성 | 201, 필수 항목 누락·잘못된 링크 422 |
 | GET | `/api/posts/{id}?view=true` | 상세(조회수 +1, `view=false`면 그대로) | 200, 없음 404 |
 | PATCH | `/api/posts/{id}` | 수정 (`password` 필수) | 200, 비밀번호 틀림 403 |
-| DELETE | `/api/posts/{id}` | 삭제 (본문 `{"password"}` 또는 `X-Admin-Token` 헤더) | 204, 403 |
+| DELETE | `/api/posts/{id}` | 삭제 (`X-Post-Password` 헤더나 본문 `{"password"}`, 관리자는 `Authorization: Bearer`) | 204, 403 |
 | POST | `/api/posts/{id}/like` | 좋아요 | 200 |
-| POST | `/api/posts/{id}/comments` | 댓글 작성 | 201 |
+| POST | `/api/posts/{id}/comments` | 댓글 작성 (`{content, author}`, 이름을 비우면 익명) | 201 |
 | DELETE | `/api/comments/{id}` | 댓글 삭제 (비밀번호 또는 관리자 토큰) | 204, 403 |
 | GET | `/api/boards` | 분류별 글 수 | 200 |
 | GET | `/api/docs` | API 문서(Swagger) | 200 |

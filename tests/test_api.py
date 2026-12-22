@@ -134,3 +134,34 @@ def test_remote_board(live_server):
     rb.delete_post(1, "1234")
     with pytest.raises(NotFound):
         rb.get_post(1)
+
+
+def test_pages_llms_and_instructor_style_api(client, monkeypatch):
+    for path in ("/posts/new", "/posts/1", "/posts/1/edit"):
+        assert client.get(path).status_code == 200
+    llms = client.get("/llms.txt")
+    assert llms.status_code == 200 and "서비스 쇼케이스" in llms.text and "{{SITE}}" not in llms.text
+    assert "llms.txt" in client.get("/prompt.txt").text
+
+    post = client.post("/api/posts", json=SERVICE).json()
+    pid = post["id"]
+    # q, per_page 파라미터
+    data = client.get("/api/posts", params={"q": SERVICE["title"][:3], "per_page": 100}).json()
+    assert data["total"] == 1
+    # 익명 댓글 (이름·비밀번호 없이)
+    c = client.post(f"/api/posts/{pid}/comments", json={"content": "잘 봤어요"})
+    assert c.status_code == 201 and c.json()["author"] == "익명"
+    # 비밀번호 없이 쓴 댓글은 비밀번호로 못 지움
+    assert client.request("DELETE", f"/api/comments/{c.json()['id']}", json={"password": "abcd"}).status_code == 403
+    # X-Post-Password 헤더로 삭제
+    assert client.delete(f"/api/posts/{pid}", headers={"X-Post-Password": "wrong"}).status_code == 403
+    assert client.delete(f"/api/posts/{pid}", headers={"X-Post-Password": SERVICE["password"]}).status_code == 204
+
+
+def test_bearer_admin(client, monkeypatch):
+    monkeypatch.setenv("ADMIN_TOKEN", "secret-token")
+    pid = client.post("/api/posts", json=SERVICE).json()["id"]
+    r = client.patch(f"/api/posts/{pid}", json={"title": "관리자 수정"}, headers={"Authorization": "Bearer secret-token"})
+    assert r.status_code == 200 and r.json()["title"] == "관리자 수정"
+    assert client.delete(f"/api/posts/{pid}", headers={"Authorization": "Bearer nope"}).status_code == 403
+    assert client.delete(f"/api/posts/{pid}", headers={"Authorization": "Bearer secret-token"}).status_code == 204

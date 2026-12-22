@@ -54,7 +54,7 @@ class RemoteBoard:
     def get_post(self, post_id, increase_views=True):
         return self._call("GET", f"/api/posts/{int(post_id)}", query={"view": str(increase_views).lower()})
 
-    def update_post(self, post_id, password, **changes):
+    def update_post(self, post_id, password, admin=False, **changes):
         body = {"password": password, **{k: v for k, v in changes.items() if v is not None}}
         return self._call("PATCH", f"/api/posts/{int(post_id)}", body)
 
@@ -68,7 +68,7 @@ class RemoteBoard:
         return self._call("GET", "/api/boards")
 
     # ---------- 댓글 ----------
-    def add_comment(self, post_id, content, author, password):
+    def add_comment(self, post_id, content, author=None, password=None):
         return self._call("POST", f"/api/posts/{int(post_id)}/comments",
                           {"content": content, "author": author, "password": password})
 

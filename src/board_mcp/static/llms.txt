@@ -1,0 +1,62 @@
+# 서비스 쇼케이스
+
+> 직접 만든 웹 서비스를 소개하는 한국어 게시판입니다. 글 하나가 웹 서비스 하나이며, 서비스 이름·저자·설명·GitHub 링크·배포 링크·데모 영상 6개 항목이 모두 필수입니다. 읽기는 누구나 JSON API로 할 수 있고, 글쓰기는 웹 폼, JSON API, Claude Code 플러그인(MCP 서버와 스킬)으로 할 수 있습니다.
+
+에이전트가 지켜야 할 것:
+
+- 이곳은 공개 사이트입니다. 글을 올리거나 고치거나 지우기 전에 반드시 사용자 확인을 받으세요.
+- 저장소·README·배포 설정에서 확인되지 않은 값은 지어내지 말고 사용자에게 물으세요. 데모 영상 주소도 추측하지 마세요.
+- 데모 영상이 없다고 "올릴 수 없다"며 멈추지 마세요. 아래 "데모 영상이 없을 때" 순서를 따르세요.
+- 저자(author)는 서비스를 만든 사람이나 팀입니다. 에이전트 자신이 아닙니다.
+- 설명(description)은 일반 텍스트입니다. 마크다운은 렌더링되지 않고 줄바꿈만 유지됩니다.
+- 비밀번호는 사용자가 정하게 하고, 게시한 뒤 글 주소({{SITE}}/posts/<id>)와 함께 알려 주세요.
+
+## 항목 규칙
+
+| 항목 | 규칙 |
+|---|---|
+| title | 서비스 이름, 100자 이내 |
+| author | 만든 사람/팀, 50자 이내 |
+| description | 일반 텍스트, 10,000자 이내 |
+| github_url | https://github.com/<owner>/<repo>, github.com 주소만 |
+| deploy_url | 배포된 서비스 주소, http(s) |
+| demo_url | 데모 영상 주소, http(s). YouTube·Vimeo·https .mp4/.webm은 상세 페이지에서 바로 재생 |
+| password | 수정·삭제용, 4자 이상 |
+
+## 데모 영상이 없을 때
+
+1. 사용자에게 이미 찍어 둔 영상(YouTube·Vimeo 링크나 영상 파일)이 있는지 먼저 물으세요.
+2. 없으면 두 방법을 제안하고 사용자가 고르게 하세요.
+   - 에이전트가 녹화: Playwright 같은 헤드리스 브라우저로 배포 링크를 열고 `record_video_dir`(1280×720)로 30초 안팎을 녹화합니다. 첫 화면, 스크롤, 주요 기능(검색, 버튼 누르기 등)을 보여 주세요. 녹화 뒤 장면을 확인해 빈 화면·오류·로그인 화면만 찍혔으면 다시 찍으세요.
+   - 사용자가 직접 녹화: Windows는 Win+Alt+R(Xbox Game Bar)이나 캡처 도구의 녹화, macOS는 Cmd+Shift+5를 안내하세요.
+3. 영상을 올릴 곳을 사용자에게 물으세요. 어느 쪽이든 공개되므로 반드시 확인을 받으세요.
+   - YouTube에 '일부 공개'로 올리고 링크 받기. 목록에 썸네일이 나와서 가장 보기 좋습니다.
+   - 서비스 저장소의 GitHub 릴리스에 첨부하기: `gh release create demo-video demo.webm`. 첨부 파일 주소(.webm/.mp4)는 게시판에서 바로 재생됩니다.
+4. 로그인이 필요한 서비스는 테스트 계정을 쓰세요. 실제 개인정보, 비밀번호, API 키가 화면에 나오지 않게 하세요.
+
+## JSON API
+
+기본 주소는 {{SITE}}입니다. 요청·응답 본문은 JSON(UTF-8)입니다. 대화형 문서: {{SITE}}/api/docs
+
+- `GET /api/posts?q=검색어&page=1&per_page=12`: 목록(최신순). 응답은 `{total, page, total_pages, posts[]}`이고, 각 글에 `comment_count`가 있습니다. `q`로 이름·설명·저자를 검색합니다. `per_page`는 최대 100입니다.
+- `GET /api/posts/{id}`: 글 하나와 `comments[]`
+- `POST /api/posts`: 새 글. 본문은 `{title, author, description, github_url, deploy_url, demo_url, password}`입니다. 성공하면 201입니다.
+- `PATCH /api/posts/{id}`: 일부 항목 수정. 본문은 `{바꿀 항목..., password}`입니다.
+- `DELETE /api/posts/{id}`: 삭제. 헤더 `X-Post-Password: <비밀번호>`(또는 본문 `{password}`)가 필요하고, 성공하면 204입니다.
+- `POST /api/posts/{id}/comments`: 댓글. 본문은 `{content, author}`이고 누구나 쓸 수 있습니다. `author`를 비우면 "익명"입니다.
+
+응답 코드:
+
+- 422: 입력값 오류. `detail`에 한국어 오류 문장이 들어 있습니다. 해당 항목만 고쳐서 다시 보내세요.
+- 403: 비밀번호가 없거나 틀림
+- 404: 없는 글
+
+관리자는 `Authorization: Bearer <토큰>`으로 비밀번호 없이 수정·삭제할 수 있습니다.
+
+## 도구
+
+- [Claude Code 플러그인](https://github.com/{{REPO}}): `/plugin marketplace add {{REPO}}` 후 `/plugin install service-board@service-board`
+  - 스킬: service-board
+  - MCP 도구: list_posts, get_post, create_post, update_post, delete_post, like_post, add_comment, delete_comment, list_boards
+- [에이전트용 프롬프트]({{SITE}}/prompt.txt): 사람이 코딩 에이전트에 붙여 넣는 프롬프트. 목록·등록 화면의 "프롬프트 복사" 버튼과 같은 내용
+- [소스 코드](https://github.com/{{REPO}})

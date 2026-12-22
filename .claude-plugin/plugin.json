@@ -1,6 +1,6 @@
 {
   "name": "service-board",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "웹 서비스 소개 게시판: 소개글(서비스 이름·설명·저자·깃허브·데모 영상·배포 링크 필수)을 올리고 검색·댓글·좋아요를 다루는 MCP 서버와 작성 규칙 스킬",
   "author": {
     "name": "lagkyu88-sketch"

@@ -1,8 +1,9 @@
 "use strict";
-// 웹 서비스 소개 게시판 화면. 사용자 입력은 모두 textContent로 넣어 HTML로 해석되지 않게 합니다.
+// 서비스 쇼케이스 화면. 사용자 입력은 모두 textContent로 넣어 HTML로 해석되지 않게 합니다.
 
 const app = document.getElementById("app");
-const state = { board: "", keyword: "", page: 1 };
+const state = { q: "", page: 1 };
+let promptText = null;
 
 // ---------- 공통 ----------
 function h(tag, attrs = {}, ...children) {
@@ -22,229 +23,252 @@ function h(tag, attrs = {}, ...children) {
 }
 
 async function api(path, options = {}) {
-  const res = await fetch(path, {
-    ...options,
-    headers: { "Content-Type": "application/json", ...(options.headers || {}) },
-  });
+  const res = await fetch(path, { ...options, headers: { "Content-Type": "application/json", ...(options.headers || {}) } });
   if (res.status === 204) return null;
   let data = null;
   try { data = await res.json(); } catch { /* 본문 없음 */ }
-  if (!res.ok) throw new Error((data && data.detail) || `요청이 실패했습니다 (${res.status})`);
+  if (!res.ok) {
+    const d = data && data.detail;
+    throw new Error(Array.isArray(d) ? d.join(" ") : d || `요청이 실패했습니다 (${res.status})`);
+  }
   return data;
 }
 
 function safeUrl(url) {
-  try {
-    const u = new URL(url);
-    return u.protocol === "http:" || u.protocol === "https:" ? u.href : null;
-  } catch { return null; }
+  try { const u = new URL(url); return u.protocol === "http:" || u.protocol === "https:" ? u.href : null; }
+  catch { return null; }
 }
+const shortUrl = (url) => url.replace(/^https?:\/\//, "").replace(/\/$/, "");
+const ext = (href, label, cls) => safeUrl(href)
+  ? h("a", { href: safeUrl(href), target: "_blank", rel: "noopener noreferrer", class: cls, text: label })
+  : h("span", { text: label });
+const link = (href, label, cls) => h("a", { href, "data-link": true, class: cls, text: label });
 
-function extLink(url, label) {
-  const href = safeUrl(url);
-  return href ? h("a", { href, target: "_blank", rel: "noopener noreferrer", text: label || url })
-              : h("span", { text: url });
-}
-
-// YouTube / Vimeo 주소를 안전한 임베드 주소로 바꿉니다. 그 밖의 주소는 링크로만 보여 줍니다.
-function embedUrl(url) {
+// 데모 영상 주소 → { kind: youtube|vimeo|file, embed, thumb }
+function video(url) {
   let u;
   try { u = new URL(url); } catch { return null; }
+  if (u.protocol !== "https:" && u.protocol !== "http:") return null;
   const host = u.hostname.replace(/^www\.|^m\./, "");
   let id = null;
   if (host === "youtube.com" || host === "youtube-nocookie.com") {
     if (u.pathname === "/watch") id = u.searchParams.get("v");
-    else { const m = u.pathname.match(/^\/(?:embed|shorts|live)\/([\w-]{6,})/); if (m) id = m[1]; }
-    if (id && /^[\w-]{6,20}$/.test(id)) return `https://www.youtube-nocookie.com/embed/${id}`;
-  }
-  if (host === "youtu.be") {
-    id = u.pathname.slice(1).split("/")[0];
-    if (/^[\w-]{6,20}$/.test(id)) return `https://www.youtube-nocookie.com/embed/${id}`;
+    else { const m = u.pathname.match(/^\/(?:embed|shorts|live)\/([\w-]+)/); if (m) id = m[1]; }
+  } else if (host === "youtu.be") id = u.pathname.slice(1).split("/")[0];
+  if (id && /^[\w-]{6,20}$/.test(id)) {
+    return { kind: "youtube", embed: `https://www.youtube-nocookie.com/embed/${id}`, thumb: `https://i.ytimg.com/vi/${id}/hqdefault.jpg` };
   }
   if (host === "vimeo.com" || host === "player.vimeo.com") {
     const m = u.pathname.match(/(\d{6,12})/);
-    if (m) return `https://player.vimeo.com/video/${m[1]}`;
+    if (m) return { kind: "vimeo", embed: `https://player.vimeo.com/video/${m[1]}` };
   }
+  if (u.protocol === "https:" && /\.(mp4|webm)$/i.test(u.pathname)) return { kind: "file", src: u.href };
   return null;
 }
 
+// 한국 시간 "2026-12-22 10:20"
 function fmtDate(iso) {
   const d = new Date(iso);
-  return isNaN(d) ? iso : d.toLocaleString("ko-KR", { dateStyle: "medium", timeStyle: "short" });
+  if (isNaN(d)) return iso;
+  const p = Object.fromEntries(new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit",
+    day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(d).map((x) => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}`;
 }
 
-function render(...nodes) { app.replaceChildren(...nodes.flat().filter((n) => n != null && n !== false)); window.scrollTo(0, 0); }
-function errorView(msg) { render(h("div", { class: "panel" }, h("p", { class: "error", text: msg }), h("a", { href: "#/", text: "목록으로" }))); }
+function render(title, ...nodes) {
+  document.title = title ? `${title} - 서비스 쇼케이스` : "서비스 쇼케이스";
+  app.replaceChildren(...nodes.flat().filter((n) => n != null && n !== false));
+}
+function navigate(path) { history.pushState(null, "", path); route(); window.scrollTo(0, 0); }
+function errorView(msg) { render("오류", h("div", { class: "panel" }, h("p", { class: "error", text: msg }), link("/", "목록으로"))); }
 
-// 비밀번호 팝업. onConfirm이 실패하면 오류를 팝업 안에 보여 주고 닫지 않습니다.
-const dialog = document.getElementById("pw-dialog");
-function askPassword({ title, desc, okText, onConfirm }) {
-  const form = document.getElementById("pw-form");
-  const input = document.getElementById("pw-input");
-  const err = document.getElementById("pw-error");
-  const ok = document.getElementById("pw-ok");
-  document.getElementById("pw-title").textContent = title;
-  document.getElementById("pw-desc").textContent = desc || "";
-  ok.textContent = okText || "확인";
-  input.value = ""; err.hidden = true;
-  form.onsubmit = async (e) => {
-    e.preventDefault();
-    ok.disabled = true; err.hidden = true;
-    try { await onConfirm(input.value); dialog.close(); }
-    catch (ex) { err.textContent = ex.message; err.hidden = false; input.select(); }
-    finally { ok.disabled = false; }
-  };
-  document.getElementById("pw-cancel").onclick = () => dialog.close();
-  dialog.showModal();
-  input.focus();
+// ---------- 코딩 에이전트에게 맡기기 ----------
+function agentPanel() {
+  const pre = h("pre", { tabindex: "0", "aria-label": "코딩 에이전트에게 줄 프롬프트", text: promptText || "불러오는 중…" });
+  const copy = h("button", { class: "btn btn-light", type: "button", text: "프롬프트 복사", onclick: async () => {
+    try { await navigator.clipboard.writeText(promptText); copy.textContent = "복사했습니다"; }
+    catch { const r = document.createRange(); r.selectNodeContents(pre); getSelection().removeAllRanges(); getSelection().addRange(r); copy.textContent = "Ctrl+C로 복사하세요"; }
+    setTimeout(() => { copy.textContent = "프롬프트 복사"; }, 2000);
+  } });
+  if (!promptText) fetch("/prompt.txt").then((r) => r.text()).then((t) => { promptText = t; pre.textContent = t; });
+  return h("section", { class: "agent", "aria-labelledby": "agent-title" },
+    h("div", {},
+      h("h2", { id: "agent-title", text: "코딩 에이전트에게 맡기기" }),
+      h("p", { text: "Claude Code·Codex·Cursor 같은 코딩 에이전트에 이 프롬프트를 붙여 넣으면, 에이전트가 프로젝트를 읽고 6개 항목을 채워 줍니다. 데모 영상이 없으면 녹화 방법부터 함께 준비하고, 글은 여러분이 내용을 확인한 뒤에만 올립니다." }),
+      h("div", { class: "row" }, copy, h("a", { class: "ext", href: "/llms.txt", target: "_blank", rel: "noopener", text: "llms.txt 보기 ↗" }))),
+    pre);
 }
 
 // ---------- 목록 ----------
+function thumb(p) {
+  const v = video(p.demo_url);
+  const href = `/posts/${p.id}`;
+  if (v && v.kind === "youtube") return h("a", { class: "thumb", href, "data-link": true }, h("img", { src: v.thumb, alt: `${p.title} 데모 영상 썸네일`, loading: "lazy" }));
+  if (v && v.kind === "file") return h("a", { class: "thumb", href, "data-link": true, "aria-label": `${p.title} 데모 영상 첫 장면` },
+    h("video", { src: `${v.src}#t=0.5`, preload: "metadata", muted: true, playsinline: true, "aria-hidden": "true" }));
+  return h("a", { class: "thumb", href, "data-link": true }, h("span", { class: "placeholder", text: "▶ 데모 영상" }));
+}
+
 async function listView() {
-  const params = new URLSearchParams({ page: state.page, page_size: 12 });
-  if (state.board) params.set("board", state.board);
-  if (state.keyword) params.set("keyword", state.keyword);
-  const [data, boards] = await Promise.all([api(`/api/posts?${params}`), api("/api/boards")]);
+  const params = new URLSearchParams({ page: state.page, per_page: 12 });
+  if (state.q) params.set("q", state.q);
+  const data = await api(`/api/posts?${params}`);
 
-  const search = h("input", { type: "search", placeholder: "서비스 이름, 설명, 저자 검색", value: state.keyword, "aria-label": "검색어" });
-  const searchForm = h("form", { class: "toolbar", onsubmit: (e) => { e.preventDefault(); state.keyword = search.value.trim(); state.page = 1; route(); } },
-    search, h("button", { class: "btn", type: "submit", text: "검색" }),
-    state.keyword ? h("button", { class: "btn", type: "button", text: "초기화", onclick: () => { state.keyword = ""; state.page = 1; route(); } }) : null);
-
-  const chip = (label, value) => h("button", { class: "chip", type: "button", "aria-pressed": String(state.board === value),
-    onclick: () => { state.board = value; state.page = 1; route(); } }, label);
-  const total = boards.reduce((a, b) => a + b.post_count, 0);
-  const chips = h("div", { class: "chips" }, chip(`전체 ${total}`, ""), boards.map((b) => chip(`${b.board} ${b.post_count}`, b.board)));
+  const search = h("input", { type: "search", placeholder: "서비스 이름·설명·저자 검색", value: state.q, "aria-label": "검색어" });
+  const bar = h("div", { class: "listbar" },
+    h("span", { class: "muted", text: state.q ? `"${state.q}" 검색 결과 ${data.total}개` : `총 ${data.total}개` }),
+    h("form", { role: "search", onsubmit: (e) => { e.preventDefault(); state.q = search.value.trim(); state.page = 1; route(); } },
+      search, h("button", { class: "btn", type: "submit", text: "검색" })));
 
   const cards = data.posts.length
-    ? h("div", { class: "cards" }, data.posts.map((p) => h("a", { class: "card", href: `#/post/${p.id}` },
-        h("span", { class: "tag", text: p.board }),
-        h("h2", { text: p.title }),
-        h("div", { class: "meta muted", text: `${p.author} · ${fmtDate(p.created_at)}` }),
-        h("div", { class: "stats" }, h("span", { text: `조회 ${p.views}` }), h("span", { text: `좋아요 ${p.likes}` }), h("span", { text: `댓글 ${p.comment_count}` })))))
-    : h("div", { class: "empty panel" }, h("p", { text: state.keyword ? "검색 결과가 없습니다." : "아직 소개글이 없습니다." }),
-        h("a", { class: "btn btn-primary", href: "#/new", text: "첫 소개글 쓰기" }));
+    ? h("div", { class: "cards" }, data.posts.map((p) => h("article", { class: "card" },
+        thumb(p),
+        h("div", { class: "body" },
+          h("h2", {}, link(`/posts/${p.id}`, p.title)),
+          h("div", { class: "meta", text: `${p.author} · ${fmtDate(p.created_at)}` }),
+          h("p", { class: "excerpt", text: (p.description || "").replace(/\s+/g, " ").trim() }),
+          h("div", { class: "foot" }, ext(p.deploy_url, "서비스 열기 ↗"), ext(p.github_url, "GitHub ↗"), h("span", { class: "views", text: `조회 ${p.views}` }))))))
+    : h("div", { class: "empty" }, h("p", { text: state.q ? "검색 결과가 없습니다." : "아직 소개된 서비스가 없습니다." }),
+        link("/posts/new", "첫 서비스 등록하기", "btn btn-primary"));
 
   const pager = data.total_pages > 1 ? h("div", { class: "pager" },
     h("button", { class: "btn", disabled: state.page <= 1, text: "이전", onclick: () => { state.page--; route(); } }),
     h("span", { class: "muted", text: `${data.page} / ${data.total_pages}` }),
     h("button", { class: "btn", disabled: state.page >= data.total_pages, text: "다음", onclick: () => { state.page++; route(); } })) : null;
 
-  render(h("h1", { text: "웹 서비스 소개" }), h("p", { class: "muted", text: `직접 만든 웹 서비스를 깃허브, 데모 영상, 배포 링크와 함께 소개해 주세요. 전체 ${data.total}건` }),
-    searchForm, chips, cards, pager);
+  render(null, h("section", { class: "hero" }, h("h1", { text: "만든 웹 서비스를 소개해 주세요" }),
+    h("p", { text: "모든 서비스는 GitHub 저장소, 데모 영상, 배포 링크, 저자, 설명을 함께 올립니다." })),
+    agentPanel(), bar, cards, pager);
 }
 
 // ---------- 상세 ----------
+function player(p) {
+  const v = video(p.demo_url);
+  if (!v) return null;
+  if (v.kind === "file") return h("div", { class: "player" }, h("video", { src: v.src, controls: true, preload: "metadata", playsinline: true, "aria-label": `${p.title} 데모 영상` }));
+  return h("div", { class: "player" }, h("iframe", { src: v.embed, title: `${p.title} 데모 영상`, allow: "fullscreen; picture-in-picture",
+    allowfullscreen: true, loading: "lazy", referrerpolicy: "strict-origin-when-cross-origin" }));
+}
+
 async function detailView(id, countView = true) {
   const p = await api(`/api/posts/${id}?view=${countView}`);
-  const embed = embedUrl(p.demo_url);
-  const likeBtn = h("button", { class: "btn", text: `좋아요 ${p.likes}`, onclick: async () => {
-    likeBtn.disabled = true;
-    try { const r = await api(`/api/posts/${id}/like`, { method: "POST" }); likeBtn.textContent = `좋아요 ${r.likes}`; }
-    finally { likeBtn.disabled = false; }
-  } });
 
-  const del = () => askPassword({ title: "소개글 삭제", desc: "작성할 때 정한 비밀번호를 입력하세요. 댓글도 함께 삭제됩니다.", okText: "삭제",
-    onConfirm: async (pw) => { await api(`/api/posts/${id}`, { method: "DELETE", body: JSON.stringify({ password: pw }) }); location.hash = "#/"; } });
+  // 삭제: 그 자리에서 열리는 비밀번호 칸. 오류는 칸 바로 아래에 보여 줍니다.
+  const pw = h("input", { type: "password", placeholder: "비밀번호", "aria-label": "삭제 비밀번호", required: true, autocomplete: "current-password" });
+  const delErr = h("p", { class: "error", role: "alert", hidden: true });
+  const delBtn = h("button", { class: "btn btn-primary", type: "submit", text: "삭제 확인" });
+  const del = h("details", { class: "delete" },
+    h("summary", { class: "btn btn-danger-text", text: "삭제" }),
+    h("form", { class: "delete-box", onsubmit: async (e) => {
+      e.preventDefault(); delErr.hidden = true; delBtn.disabled = true;
+      try { await api(`/api/posts/${id}`, { method: "DELETE", body: JSON.stringify({ password: pw.value }) }); navigate("/"); }
+      catch (ex) { delErr.textContent = ex.message; delErr.hidden = false; pw.select(); }
+      finally { delBtn.disabled = false; }
+    } }, h("div", { class: "row" }, pw, delBtn), delErr));
+  del.addEventListener("toggle", () => { if (del.open) pw.focus(); });
 
-  const comments = h("div", {}, p.comments.length ? p.comments.map((c) => h("div", { class: "comment" },
-    h("div", {}, h("strong", { text: c.author }), h("span", { class: "muted", text: ` · ${fmtDate(c.created_at)}` }), h("p", { text: c.content })),
-    h("button", { class: "btn", text: "삭제", onclick: () => askPassword({ title: "댓글 삭제", desc: "댓글을 쓸 때 정한 비밀번호를 입력하세요.", okText: "삭제",
-      onConfirm: async (pw) => { await api(`/api/comments/${c.id}`, { method: "DELETE", body: JSON.stringify({ password: pw }) }); await detailView(id, false); } }) })))
-    : h("p", { class: "muted", text: "첫 댓글을 남겨 주세요." }));
-
-  const cAuthor = h("input", { placeholder: "이름", required: true, maxlength: 50, "aria-label": "댓글 작성자" });
-  const cPw = h("input", { type: "password", placeholder: "비밀번호 (삭제용, 4자 이상)", required: true, minlength: 4, autocomplete: "new-password", "aria-label": "댓글 비밀번호" });
+  const cName = h("input", { placeholder: "이름 (비우면 익명)", maxlength: 50, "aria-label": "이름 (비우면 익명)" });
   const cBody = h("textarea", { placeholder: "써 본 소감이나 피드백을 남겨 주세요", required: true, maxlength: 2000, "aria-label": "댓글 내용" });
   const cErr = h("p", { class: "error", role: "alert", hidden: true });
   const cForm = h("form", { class: "comment-form", onsubmit: async (e) => {
     e.preventDefault(); cErr.hidden = true;
     try {
-      await api(`/api/posts/${id}/comments`, { method: "POST", body: JSON.stringify({ author: cAuthor.value, password: cPw.value, content: cBody.value }) });
+      await api(`/api/posts/${id}/comments`, { method: "POST", body: JSON.stringify({ author: cName.value, content: cBody.value }) });
       await detailView(id, false);
     } catch (ex) { cErr.textContent = ex.message; cErr.hidden = false; }
-  } }, h("div", { class: "row" }, cAuthor, cPw), cBody, cErr, h("div", { class: "form-actions" }, h("button", { class: "btn btn-primary", type: "submit", text: "댓글 등록" })));
+  } }, cName, cBody, cErr, h("div", { class: "submit" }, h("button", { class: "btn btn-primary", type: "submit", text: "댓글 등록" })));
 
-  render(h("article", { class: "panel detail" },
-    h("span", { class: "tag", text: p.board }),
-    h("h1", { text: p.title }),
-    h("div", { class: "muted", text: `${p.author} · ${fmtDate(p.created_at)}${p.updated_at !== p.created_at ? " (수정됨)" : ""} · 조회 ${p.views}` }),
-    embed ? h("div", { class: "video" }, h("iframe", { src: embed, title: `${p.title} 데모 영상`, allow: "fullscreen; picture-in-picture", allowfullscreen: true, loading: "lazy", referrerpolicy: "strict-origin-when-cross-origin" })) : null,
-    h("div", { class: "links" },
-      h("div", { class: "linkbox" }, h("small", { text: "배포 링크" }), extLink(p.deploy_url)),
-      h("div", { class: "linkbox" }, h("small", { text: "깃허브" }), extLink(p.github_url)),
-      h("div", { class: "linkbox" }, h("small", { text: "데모 영상" }), extLink(p.demo_url))),
-    h("h2", { class: "muted", text: "설명" }),
-    h("p", { class: "desc", text: p.description }),
-    h("div", { class: "actions" }, likeBtn, h("a", { class: "btn", href: "#/", text: "목록" }),
-      h("a", { class: "btn", href: `#/post/${id}/edit`, text: "수정" }), h("button", { class: "btn btn-danger", text: "삭제", onclick: del }))),
-  h("section", { class: "panel comments" }, h("h2", { text: `댓글 ${p.comments.length}` }), comments, cForm));
+  render(p.title,
+    h("article", { class: "panel detail" },
+      h("h1", { text: p.title }),
+      h("div", { class: "meta" }, h("span", {}, "저자 ", h("b", { text: p.author })), h("span", { text: fmtDate(p.created_at) }), h("span", { text: `조회 ${p.views}` })),
+      player(p),
+      h("div", { class: "links" },
+        h("div", { class: "linkbox" }, h("small", { text: "배포 링크" }), ext(p.deploy_url, `${shortUrl(p.deploy_url)} ↗`)),
+        h("div", { class: "linkbox" }, h("small", { text: "GitHub" }), ext(p.github_url, `${shortUrl(p.github_url)} ↗`)),
+        h("div", { class: "linkbox" }, h("small", { text: "데모 영상" }), ext(p.demo_url, `${shortUrl(p.demo_url)} ↗`))),
+      h("h2", { text: "설명" }),
+      h("p", { class: "desc", text: p.description }),
+      h("div", { class: "actions" }, link("/", "목록", "btn"), link(`/posts/${id}/edit`, "수정", "btn"), del)),
+    h("section", { class: "panel comments" },
+      h("h2", { text: `댓글 ${p.comments.length}` }),
+      p.comments.map((c) => h("div", { class: "comment" },
+        h("div", {}, h("b", { text: c.author }), h("span", { class: "muted", text: ` · ${fmtDate(c.created_at)}` })),
+        h("p", { text: c.content }))),
+      cForm));
 }
 
-// ---------- 작성 / 수정 ----------
+// ---------- 등록 / 수정 ----------
 const FIELDS = [
-  ["title", "서비스 이름", "text", "예: 팀 할일 공유 앱"],
-  ["author", "저자", "text", "이름 또는 팀 이름"],
-  ["deploy_url", "배포 링크", "url", "https://my-service.vercel.app"],
-  ["github_url", "깃허브 링크", "url", "https://github.com/아이디/저장소"],
-  ["demo_url", "데모 영상 링크", "url", "https://www.youtube.com/watch?v=… 또는 https://vimeo.com/…"],
+  ["title", "서비스 이름", "text", 100, "예: 오늘 뭐 먹지"],
+  ["author", "저자", "text", 50, "만든 사람 또는 팀"],
+  ["deploy_url", "배포 링크", "url", 500, "https://my-service.vercel.app"],
+  ["github_url", "GitHub 링크", "url", 500, "https://github.com/아이디/저장소"],
+  ["demo_url", "데모 영상", "url", 500, "YouTube·Vimeo 링크 또는 https://….mp4"],
 ];
 
 function formView(existing) {
   const inputs = {};
-  const field = ([name, label, type, ph]) => {
-    inputs[name] = h("input", { id: `f-${name}`, name, type, placeholder: ph, required: true, value: existing ? existing[name] : "",
-      maxlength: name === "title" ? 200 : name === "author" ? 50 : 500 });
-    return h("div", {}, h("label", { for: `f-${name}` }, label, h("span", { class: "req", text: "*" })), inputs[name],
-      name === "demo_url" ? h("div", { class: "hint", text: "YouTube·Vimeo 주소는 상세 화면에서 바로 재생됩니다." }) : null);
+  const field = ([name, label, type, max, ph], hint) => {
+    inputs[name] = h("input", { id: `f-${name}`, name, type, placeholder: ph, required: true, maxlength: max, value: existing ? existing[name] : "" });
+    return h("div", {}, h("label", { for: `f-${name}`, text: label }), inputs[name], hint ? h("div", { class: "hint", text: hint }) : null);
   };
-  inputs.description = h("textarea", { id: "f-description", required: true, maxlength: 20000,
-    placeholder: "한 줄 소개, 주요 기능, 기술 스택, 만든 계기 등을 적어 주세요." });
+  inputs.description = h("textarea", { id: "f-description", required: true, maxlength: 10000,
+    placeholder: "어떤 서비스인지, 어떤 문제를 푸는지, 주요 기능, 기술 스택, 써 보는 방법을 적어 주세요." });
   if (existing) inputs.description.value = existing.description;
-  inputs.board = h("input", { id: "f-board", value: existing ? existing.board : "free", maxlength: 30, disabled: !!existing });
   inputs.password = h("input", { id: "f-password", type: "password", required: true, minlength: 4, maxlength: 100,
     autocomplete: existing ? "current-password" : "new-password" });
   const err = h("p", { class: "error", role: "alert", hidden: true });
-  const submit = h("button", { class: "btn btn-primary", type: "submit", text: existing ? "수정 저장" : "등록" });
+  const submit = h("button", { class: "btn btn-primary", type: "submit", text: existing ? "저장" : "등록" });
 
   const form = h("form", { class: "post-form panel", onsubmit: async (e) => {
     e.preventDefault(); err.hidden = true; submit.disabled = true;
     const body = {};
     for (const k of ["title", "author", "deploy_url", "github_url", "demo_url", "description", "password"]) body[k] = inputs[k].value;
     try {
-      let saved;
-      if (existing) saved = await api(`/api/posts/${existing.id}`, { method: "PATCH", body: JSON.stringify(body) });
-      else saved = await api("/api/posts", { method: "POST", body: JSON.stringify({ ...body, board: inputs.board.value || "free" }) });
-      location.hash = `#/post/${saved.id}`;
-    } catch (ex) { err.textContent = ex.message; err.hidden = false; }
+      const saved = existing
+        ? await api(`/api/posts/${existing.id}`, { method: "PATCH", body: JSON.stringify(body) })
+        : await api("/api/posts", { method: "POST", body: JSON.stringify(body) });
+      navigate(`/posts/${saved.id}`);
+    } catch (ex) { err.textContent = ex.message; err.hidden = false; err.scrollIntoView({ block: "center" }); }
     finally { submit.disabled = false; }
   } },
     field(FIELDS[0]),
-    h("div", { class: "grid2" }, field(FIELDS[1]),
-      h("div", {}, h("label", { for: "f-board", text: "분류" }), inputs.board, h("div", { class: "hint", text: existing ? "분류는 수정할 수 없습니다." : "예: ai, game, productivity (기본 free)" }))),
-    field(FIELDS[2]), field(FIELDS[3]), field(FIELDS[4]),
-    h("div", {}, h("label", { for: "f-description" }, "설명", h("span", { class: "req", text: "*" })), inputs.description),
-    h("div", {}, h("label", { for: "f-password" }, existing ? "비밀번호 확인" : "비밀번호", h("span", { class: "req", text: "*" })), inputs.password,
-      h("div", { class: "hint", text: existing ? "작성할 때 정한 비밀번호" : "수정·삭제할 때 필요합니다 (4자 이상)" })),
+    field(FIELDS[1]),
+    h("div", { class: "grid2" }, field(FIELDS[2]), field(FIELDS[3], "github.com 주소만 받습니다.")),
+    field(FIELDS[4], "YouTube·Vimeo 링크나 https로 시작하는 .mp4/.webm 주소는 상세 화면에서 바로 재생됩니다."),
+    h("div", {}, h("label", { for: "f-description", text: "설명" }), inputs.description, h("div", { class: "hint", text: "일반 텍스트로 적습니다. 줄바꿈은 그대로 보입니다." })),
+    h("div", {}, h("label", { for: "f-password", text: "비밀번호" }), inputs.password,
+      h("div", { class: "hint", text: existing ? "등록할 때 정한 비밀번호" : "수정·삭제할 때 필요합니다 (4자 이상)" })),
     err,
-    h("div", { class: "form-actions" }, h("a", { class: "btn", href: existing ? `#/post/${existing.id}` : "#/", text: "취소" }), submit));
+    h("div", { class: "form-actions" }, link(existing ? `/posts/${existing.id}` : "/", "취소", "btn"), submit));
 
-  render(h("h1", { text: existing ? "소개글 수정" : "웹 서비스 소개글 쓰기" }),
-    h("p", { class: "muted", text: "* 표시 항목은 모두 필수입니다." }), form);
+  render(existing ? "서비스 수정" : "서비스 등록", h("h1", { class: "page-title", text: existing ? "서비스 수정" : "서비스 등록" }),
+    existing ? null : agentPanel(), form);
 }
 
 // ---------- 라우터 ----------
 async function route() {
-  const hash = location.hash || "#/";
+  const path = location.pathname.replace(/\/+$/, "") || "/";
   let m;
   try {
-    if (hash === "#/" || hash === "#") await listView();
-    else if (hash === "#/new") formView(null);
-    else if ((m = hash.match(/^#\/post\/(\d+)\/edit$/))) formView(await api(`/api/posts/${m[1]}?view=false`));
-    else if ((m = hash.match(/^#\/post\/(\d+)$/))) await detailView(m[1]);
+    if (path === "/") await listView();
+    else if (path === "/posts/new") formView(null);
+    else if ((m = path.match(/^\/posts\/(\d+)\/edit$/))) formView(await api(`/api/posts/${m[1]}?view=false`));
+    else if ((m = path.match(/^\/posts\/(\d+)$/))) await detailView(m[1]);
     else errorView("없는 페이지입니다.");
   } catch (ex) { errorView(ex.message); }
 }
 
-window.addEventListener("hashchange", route);
+// 같은 사이트 안의 링크는 새로고침 없이 화면만 바꿉니다.
+document.addEventListener("click", (e) => {
+  const a = e.target.closest("a[data-link]");
+  if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;
+  e.preventDefault();
+  if (a.getAttribute("href") === "/") { state.q = ""; state.page = 1; }
+  navigate(a.getAttribute("href"));
+});
+window.addEventListener("popstate", route);
+// 예전 주소(#/post/3) 호환
+if (location.hash.startsWith("#/post/")) history.replaceState(null, "", location.hash.slice(1).replace("/post/", "/posts/"));
 route();

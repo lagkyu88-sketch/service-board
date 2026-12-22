@@ -2,7 +2,8 @@
 
 환경 변수
 - DATABASE_URL / POSTGRES_URL 등: Postgres 주소 (Vercel + Neon). 없으면 BOARD_DB_PATH의 SQLite를 씁니다.
-- ADMIN_TOKEN: 관리자 삭제용 토큰. 설정하지 않으면 관리자 삭제는 꺼집니다.
+- ADMIN_TOKEN: 관리자 토큰. 설정하지 않으면 관리자 기능은 꺼집니다.
+- SITE_URL: llms.txt·프롬프트에 적을 사이트 주소. 없으면 요청 주소를 씁니다.
 """
 
 from __future__ import annotations
@@ -15,9 +16,9 @@ from typing import Any
 
 from fastapi import FastAPI, Header, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from .db import BoardError, BoardStore, Forbidden
 
@@ -25,10 +26,12 @@ STATIC_DIR = Path(__file__).parent / "static"
 DEFAULT_DB = Path.home() / ".board-mcp" / "board.db"
 # Neon/Vercel 연동이 쓰는 이름이 여러 가지라 차례로 찾습니다.
 DB_ENV_NAMES = ("DATABASE_URL", "POSTGRES_URL", "DATABASE_URL_UNPOOLED", "POSTGRES_URL_NON_POOLING")
+GITHUB_REPO = "lagkyu88-sketch/service-board"
 
 CSP = (
     "default-src 'self'; "
     "img-src 'self' data: https://i.ytimg.com https://i.vimeocdn.com; "
+    "media-src https: ; "
     "frame-src https://www.youtube-nocookie.com https://player.vimeo.com; "
     "style-src 'self'; script-src 'self'; connect-src 'self'; "
     "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
@@ -60,9 +63,30 @@ def set_store(store: BoardStore | None) -> None:
     _store_override = store
 
 
+def admin_token_from(x_admin_token: str | None, authorization: str | None) -> str | None:
+    if x_admin_token is not None:
+        return x_admin_token
+    if authorization and authorization.lower().startswith("bearer "):
+        return authorization[7:].strip()
+    return None
+
+
 def is_admin(token: str | None) -> bool:
     expected = os.environ.get("ADMIN_TOKEN", "")
     return bool(expected) and bool(token) and hmac.compare_digest(token, expected)  # type: ignore[arg-type]
+
+
+def require_admin(token: str | None) -> bool:
+    """토큰이 왔으면 검사해 True, 안 왔으면 False. 틀린 토큰은 403."""
+    if token is None:
+        return False
+    if not is_admin(token):
+        raise Forbidden("관리자 토큰이 올바르지 않습니다.")
+    return True
+
+
+def site_url(request: Request) -> str:
+    return os.environ.get("SITE_URL", "").rstrip("/") or str(request.base_url).rstrip("/")
 
 
 # ---------------- 요청 본문 ----------------
@@ -78,7 +102,7 @@ class PostIn(BaseModel):
 
 
 class PostPatch(BaseModel):
-    password: str
+    password: str | None = None
     title: str | None = None
     description: str | None = None
     author: str | None = None
@@ -93,12 +117,12 @@ class PasswordIn(BaseModel):
 
 class CommentIn(BaseModel):
     content: str
-    author: str
-    password: str
+    author: str | None = None
+    password: str | None = None
 
 
 # ---------------- 앱 ----------------
-app = FastAPI(title="웹 서비스 소개 게시판", docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None)
+app = FastAPI(title="서비스 쇼케이스 API", docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None)
 
 
 @app.middleware("http")
@@ -125,10 +149,47 @@ async def validation_handler(_: Request, exc: RequestValidationError) -> JSONRes
     return JSONResponse({"detail": msg}, status_code=422)
 
 
-# 웹 화면 (링크 점검기 등이 보내는 HEAD 요청도 200으로 답합니다)
-@app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
-def index() -> FileResponse:
+# ---------------- 웹 화면 ----------------
+# 화면 주소는 모두 같은 index.html을 돌려주고, 화면 전환은 app.js가 합니다.
+# 링크 점검기가 보내는 HEAD 요청에도 200으로 답합니다.
+def _page() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html", media_type="text/html; charset=utf-8")
+
+
+@app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+def page_home() -> FileResponse:
+    return _page()
+
+
+@app.api_route("/posts/new", methods=["GET", "HEAD"], include_in_schema=False)
+def page_new() -> FileResponse:
+    return _page()
+
+
+@app.api_route("/posts/{post_id}", methods=["GET", "HEAD"], include_in_schema=False)
+def page_post(post_id: int) -> FileResponse:
+    return _page()
+
+
+@app.api_route("/posts/{post_id}/edit", methods=["GET", "HEAD"], include_in_schema=False)
+def page_edit(post_id: int) -> FileResponse:
+    return _page()
+
+
+def _text_template(name: str, request: Request) -> PlainTextResponse:
+    text = (STATIC_DIR / name).read_text(encoding="utf-8")
+    text = text.replace("{{SITE}}", site_url(request)).replace("{{REPO}}", GITHUB_REPO)
+    return PlainTextResponse(text, media_type="text/plain; charset=utf-8")
+
+
+@app.api_route("/llms.txt", methods=["GET", "HEAD"], include_in_schema=False)
+def llms_txt(request: Request) -> PlainTextResponse:
+    return _text_template("llms.txt", request)
+
+
+@app.api_route("/prompt.txt", methods=["GET", "HEAD"], include_in_schema=False)
+def prompt_txt(request: Request) -> PlainTextResponse:
+    return _text_template("prompt.txt", request)
 
 
 @app.api_route("/api/health", methods=["GET", "HEAD"])
@@ -144,10 +205,13 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 def list_posts(
     board: str | None = None,
     keyword: str | None = None,
+    q: str | None = None,
     page: int = Query(1, ge=1),
-    page_size: int = Query(10, ge=1, le=50),
+    page_size: int | None = Query(None, ge=1, le=100),
+    per_page: int | None = Query(None, ge=1, le=100),
 ) -> dict[str, Any]:
-    return get_store().list_posts(board, keyword, page, page_size)
+    size = per_page or page_size or 12
+    return get_store().list_posts(board, q if q is not None else keyword, page, size)
 
 
 @app.post("/api/posts", status_code=201)
@@ -161,23 +225,30 @@ def get_post(post_id: int, view: bool = True) -> dict[str, Any]:
 
 
 @app.patch("/api/posts/{post_id}")
-def update_post(post_id: int, body: PostPatch) -> dict[str, Any]:
+def update_post(
+    post_id: int,
+    body: PostPatch,
+    x_post_password: str | None = Header(default=None),
+    x_admin_token: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
+) -> dict[str, Any]:
     changes = body.model_dump(exclude={"password"}, exclude_none=True)
-    return get_store().update_post(post_id, body.password, **changes)
+    admin = require_admin(admin_token_from(x_admin_token, authorization))
+    return get_store().update_post(post_id, body.password or x_post_password, admin=admin, **changes)
 
 
 @app.delete("/api/posts/{post_id}", status_code=204)
 def delete_post(
     post_id: int,
     body: PasswordIn | None = None,
+    x_post_password: str | None = Header(default=None),
     x_admin_token: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
 ) -> Response:
-    if x_admin_token is not None:
-        if not is_admin(x_admin_token):
-            raise Forbidden("관리자 토큰이 올바르지 않습니다.")
+    if require_admin(admin_token_from(x_admin_token, authorization)):
         get_store().delete_post(post_id, admin=True)
     else:
-        get_store().delete_post(post_id, (body.password if body else None))
+        get_store().delete_post(post_id, (body.password if body and body.password else x_post_password))
     return Response(status_code=204)
 
 
@@ -201,12 +272,12 @@ def add_comment(post_id: int, body: CommentIn) -> dict[str, Any]:
 def delete_comment(
     comment_id: int,
     body: PasswordIn | None = None,
+    x_post_password: str | None = Header(default=None),
     x_admin_token: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
 ) -> Response:
-    if x_admin_token is not None:
-        if not is_admin(x_admin_token):
-            raise Forbidden("관리자 토큰이 올바르지 않습니다.")
+    if require_admin(admin_token_from(x_admin_token, authorization)):
         get_store().delete_comment(comment_id, admin=True)
     else:
-        get_store().delete_comment(comment_id, (body.password if body else None))
+        get_store().delete_comment(comment_id, (body.password if body and body.password else x_post_password))
     return Response(status_code=204)

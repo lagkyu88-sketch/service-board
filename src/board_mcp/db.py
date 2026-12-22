@@ -76,6 +76,7 @@ CREATE INDEX IF NOT EXISTS idx_comments_post ON comments(post_id, id)
 """
 
 PBKDF2_ROUNDS = 200_000
+NO_PASSWORD = "!"  # 비밀번호 없이 쓴 댓글 표시 (해시와 겹치지 않음)
 POST_COLS = (
     "id, board, title, description, author, github_url, demo_url, deploy_url,"
     " views, likes, created_at, updated_at"
@@ -268,7 +269,7 @@ class BoardStore:
         self, board: str | None = None, keyword: str | None = None, page: int = 1, page_size: int = 10
     ) -> dict[str, Any]:
         page = max(1, page)
-        page_size = min(max(1, page_size), 50)
+        page_size = min(max(1, page_size), 100)
         where, params = [], []
         if board:
             where.append("p.board = ?")
@@ -303,7 +304,7 @@ class BoardStore:
             )
         return post
 
-    def update_post(self, post_id: int, password: str, **changes: str | None) -> dict[str, Any]:
+    def update_post(self, post_id: int, password: str | None, admin: bool = False, **changes: str | None) -> dict[str, Any]:
         unknown = set(changes) - set(POST_TEXT_FIELDS) - set(POST_URL_FIELDS)
         if unknown:
             raise InvalidInput(f"수정할 수 없는 항목입니다: {', '.join(sorted(unknown))}")
@@ -313,7 +314,10 @@ class BoardStore:
         values["updated_at"] = _now()
         sets = ", ".join(f"{k} = ?" for k in values)  # k는 위에서 허용한 이름만
         with self._tx() as db:
-            self._verify(db, "posts", post_id, password, "게시글")
+            if admin:
+                self._find_post(db, post_id)
+            else:
+                self._verify(db, "posts", post_id, password, "게시글")
             db.run(f"UPDATE posts SET {sets} WHERE id = ?", [*values.values(), post_id])
             return self._find_post(db, post_id)
 
@@ -337,11 +341,14 @@ class BoardStore:
             return db.all("SELECT board, COUNT(*) AS post_count FROM posts GROUP BY board ORDER BY board")
 
     # ---------- 댓글 ----------
-    def add_comment(self, post_id: int, content: str, author: str, password: str) -> dict[str, Any]:
+    def add_comment(
+        self, post_id: int, content: str, author: str | None = None, password: str | None = None
+    ) -> dict[str, Any]:
+        """댓글. 이름을 비우면 '익명', 비밀번호를 비우면 관리자만 지울 수 있습니다."""
         values = (
             _require(content, "댓글", 2_000),
-            _require(author, "작성자", 50),
-            hash_password(_check_new_password(password)),
+            _require(author, "작성자", 50) if (author or "").strip() else "익명",
+            hash_password(_check_new_password(password)) if password else NO_PASSWORD,
         )
         with self._tx() as db:
             self._find_post(db, post_id)  # 존재 확인
@@ -377,5 +384,9 @@ class BoardStore:
         row = db.one(f"SELECT password_hash FROM {table} WHERE id = ?", (row_id,))
         if row is None:
             raise NotFound(f"{row_id}번 {label}이(가) 없습니다.")
-        if not verify_password(password or "", row["password_hash"]):
+        if row["password_hash"] == NO_PASSWORD:
+            raise Forbidden(f"비밀번호 없이 쓴 {label}이라 관리자만 지울 수 있습니다.")
+        if not password:
+            raise Forbidden("비밀번호를 입력하세요.")
+        if not verify_password(password, row["password_hash"]):
             raise Forbidden("비밀번호가 맞지 않습니다.")

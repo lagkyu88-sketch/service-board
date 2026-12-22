@@ -147,8 +147,9 @@ def list_boards() -> list[dict[str, Any]]:
 # ---------------- 댓글 ----------------
 @mcp.tool(title="댓글 작성")
 @_board_errors
-def add_comment(post_id: int, content: str, author: str, password: str) -> dict[str, Any]:
-    """게시글에 댓글을 답니다. password는 댓글 삭제에 필요합니다(4자 이상)."""
+def add_comment(post_id: int, content: str, author: str | None = None, password: str | None = None) -> dict[str, Any]:
+    """소개글에 댓글을 답니다. author를 비우면 '익명'입니다. password(4자 이상)를 주면 나중에 직접 지울 수 있고,
+    비우면 관리자만 지울 수 있습니다."""
     return get_store().add_comment(post_id, content, author, password)
 
 

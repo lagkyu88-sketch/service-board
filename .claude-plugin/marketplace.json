@@ -1,0 +1,11 @@
+{
+  "name": "service-board",
+  "owner": { "name": "lagkyu88-sketch" },
+  "plugins": [
+    {
+      "name": "service-board",
+      "source": "./",
+      "description": "서비스 쇼케이스 게시판(https://service-board-two.vercel.app)에 웹 서비스 소개글을 올리고 관리하는 스킬과 MCP 서버"
+    }
+  ]
+}
