@@ -282,7 +282,8 @@ class BoardStore:
             total = db.one(f"SELECT COUNT(*) AS n FROM posts p {clause}", params)["n"]  # type: ignore[index]
             rows = db.all(
                 "SELECT p.id, p.board, p.title, p.author, p.github_url, p.demo_url, p.deploy_url, p.views, p.likes,"
-                " p.created_at, (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comment_count"
+                " p.created_at, SUBSTR(p.description, 1, 300) AS summary,"
+                " (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comment_count"
                 f" FROM posts p {clause} ORDER BY p.id DESC LIMIT ? OFFSET ?",
                 [*params, page_size, (page - 1) * page_size],
             )

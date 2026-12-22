@@ -165,3 +165,9 @@ def test_bearer_admin(client, monkeypatch):
     assert r.status_code == 200 and r.json()["title"] == "관리자 수정"
     assert client.delete(f"/api/posts/{pid}", headers={"Authorization": "Bearer nope"}).status_code == 403
     assert client.delete(f"/api/posts/{pid}", headers={"Authorization": "Bearer secret-token"}).status_code == 204
+
+
+def test_list_has_summary(client):
+    client.post("/api/posts", json=SERVICE)
+    post = client.get("/api/posts").json()["posts"][0]
+    assert post["summary"] == SERVICE["description"][:300]

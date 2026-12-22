@@ -126,7 +126,7 @@ async function listView() {
         h("div", { class: "body" },
           h("h2", {}, link(`/posts/${p.id}`, p.title)),
           h("div", { class: "meta", text: `${p.author} · ${fmtDate(p.created_at)}` }),
-          h("p", { class: "excerpt", text: (p.description || "").replace(/\s+/g, " ").trim() }),
+          h("p", { class: "excerpt", text: (p.summary || p.description || "").replace(/\s+/g, " ").trim() }),
           h("div", { class: "foot" }, ext(p.deploy_url, "서비스 열기 ↗"), ext(p.github_url, "GitHub ↗"), h("span", { class: "views", text: `조회 ${p.views}` }))))))
     : h("div", { class: "empty" }, h("p", { text: state.q ? "검색 결과가 없습니다." : "아직 소개된 서비스가 없습니다." }),
         link("/posts/new", "첫 서비스 등록하기", "btn btn-primary"));
