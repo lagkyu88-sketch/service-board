@@ -1,6 +1,8 @@
 # 서비스 쇼케이스 (board-mcp)
 
-직접 만든 웹 서비스를 소개하는 게시판입니다. 한 저장소에 세 가지가 들어 있습니다.
+직접 만든 웹 서비스를 소개하는 게시판입니다. **사이트: https://service-board-two.vercel.app** (API 문서: https://service-board-two.vercel.app/api/docs)
+
+한 저장소에 세 가지가 들어 있습니다.
 
 | 구성 | 설명 |
 |---|---|

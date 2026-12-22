@@ -2,7 +2,16 @@
   "mcpServers": {
     "board": {
       "command": "uv",
-      "args": ["--directory", "${CLAUDE_PLUGIN_ROOT}", "run", "--quiet", "board-mcp"]
+      "args": [
+        "--directory",
+        "${CLAUDE_PLUGIN_ROOT}",
+        "run",
+        "--quiet",
+        "board-mcp"
+      ],
+      "env": {
+        "BOARD_API_URL": "https://service-board-two.vercel.app"
+      }
     }
   }
 }

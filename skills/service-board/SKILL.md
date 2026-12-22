@@ -5,7 +5,8 @@ description: 웹 서비스 소개 게시판(board MCP 서버)에 소개글을 �
 
 # 웹 서비스 소개 게시판
 
-이 게시판은 **웹 서비스를 소개하는 곳**입니다. 게시판은 `board` MCP 서버(`uv run board-mcp`)의 도구로 다룹니다.
+이 게시판은 **웹 서비스를 소개하는 곳**입니다. 게시판은 `board` MCP 서버의 도구로 다루며, 글은 웹 사이트
+https://service-board-two.vercel.app 와 같은 곳에 저장됩니다. 소개글을 올린 뒤에는 `https://service-board-two.vercel.app/#/post/{id}` 링크를 함께 알려 주세요.
 
 ## 필수 항목
 
