@@ -105,7 +105,7 @@ function thumb(p) {
   const href = `/posts/${p.id}`;
   if (v && v.kind === "youtube") return h("a", { class: "thumb", href, "data-link": true }, h("img", { src: v.thumb, alt: `${p.title} 데모 영상 썸네일`, loading: "lazy" }));
   if (v && v.kind === "file") return h("a", { class: "thumb", href, "data-link": true, "aria-label": `${p.title} 데모 영상 첫 장면` },
-    h("video", { src: `${v.src}#t=0.5`, preload: "metadata", muted: true, playsinline: true, "aria-hidden": "true" }));
+    h("video", { src: `${v.src}#t=2`, preload: "metadata", muted: true, playsinline: true, "aria-hidden": "true" }));
   return h("a", { class: "thumb", href, "data-link": true }, h("span", { class: "placeholder", text: "▶ 데모 영상" }));
 }
 
@@ -145,7 +145,7 @@ async function listView() {
 function player(p) {
   const v = video(p.demo_url);
   if (!v) return null;
-  if (v.kind === "file") return h("div", { class: "player" }, h("video", { src: v.src, controls: true, preload: "metadata", playsinline: true, "aria-label": `${p.title} 데모 영상` }));
+  if (v.kind === "file") return h("div", { class: "player" }, h("video", { src: `${v.src}#t=2`, controls: true, preload: "metadata", playsinline: true, "aria-label": `${p.title} 데모 영상` }));
   return h("div", { class: "player" }, h("iframe", { src: v.embed, title: `${p.title} 데모 영상`, allow: "fullscreen; picture-in-picture",
     allowfullscreen: true, loading: "lazy", referrerpolicy: "strict-origin-when-cross-origin" }));
 }
