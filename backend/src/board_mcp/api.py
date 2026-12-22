@@ -1,4 +1,6 @@
-"""웹 서비스 소개 게시판 HTTP API + 웹 화면 (FastAPI).
+"""서비스 쇼케이스 백엔드: HTTP API(/api)와 원격 MCP(/mcp) (FastAPI).
+
+웹 화면은 web/(React), 모바일 앱은 app/(Expo)에 있고, 둘 다 이 API를 씁니다.
 
 환경 변수
 - DATABASE_URL / POSTGRES_URL 등: Postgres 주소 (Vercel + Neon). 없으면 BOARD_DB_PATH의 SQLite를 씁니다.
@@ -20,6 +22,11 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Res
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+from mcp.server.transport_security import TransportSecuritySettings
+from starlette.routing import Route
+
+from . import server as mcp_server
 from .db import BoardError, BoardStore, Forbidden
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -122,7 +129,43 @@ class CommentIn(BaseModel):
 
 
 # ---------------- 앱 ----------------
-app = FastAPI(title="서비스 쇼케이스 API", docs_url="/api/docs", openapi_url="/api/openapi.json", redoc_url=None)
+# 원격 MCP: 서버리스(Vercel)에서도 동작하도록 요청마다 세션 없는(stateless) 매니저를 만들어 JSON으로 응답합니다.
+# lifespan 실행 여부에 기대지 않습니다. Host 검사는 Vercel이 맡고, 브라우저에서 오는 요청(Origin 헤더)은
+# 이 사이트와 로컬 개발 주소만 받습니다.
+mcp_server.use_store_provider(lambda: get_store())
+MCP_SECURITY = TransportSecuritySettings(
+    enable_dns_rebinding_protection=True,
+    validate_host=False,
+    allowed_origins=[
+        "https://service-board-two.vercel.app",
+        "http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:8000", "http://127.0.0.1:8000",
+    ],
+)
+
+
+class RemoteMCP:
+    """/mcp ASGI 엔드포인트."""
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        manager = StreamableHTTPSessionManager(
+            app=mcp_server.mcp._lowlevel_server,  # noqa: SLF001 (SDK가 공개 생성자를 따로 두지 않음)
+            stateless=True,
+            json_response=True,
+            security_settings=MCP_SECURITY,
+        )
+        async with manager.run():
+            await manager.handle_request(scope, receive, send)
+
+
+app = FastAPI(
+    title="서비스 쇼케이스 API",
+    description="웹(React)·앱(Expo)·MCP가 함께 쓰는 게시판 API. 설계 문서: docs/API.md",
+    version="1.0.0",
+    docs_url="/api/docs",
+    openapi_url="/api/openapi.json",
+    redoc_url=None,
+)
+app.router.routes.append(Route("/mcp", endpoint=RemoteMCP(), methods=["GET", "POST", "DELETE"]))
 
 
 @app.middleware("http")
@@ -149,31 +192,11 @@ async def validation_handler(_: Request, exc: RequestValidationError) -> JSONRes
     return JSONResponse({"detail": msg}, status_code=422)
 
 
-# ---------------- 웹 화면 ----------------
-# 화면 주소는 모두 같은 index.html을 돌려주고, 화면 전환은 app.js가 합니다.
-# 링크 점검기가 보내는 HEAD 요청에도 200으로 답합니다.
-def _page() -> FileResponse:
-    return FileResponse(STATIC_DIR / "index.html", media_type="text/html; charset=utf-8")
-
-
+# ---------------- 안내 ----------------
+# 웹 화면은 React(web/)가 맡습니다. 백엔드만 띄웠을 때 / 는 안내를 돌려줍니다.
 @app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
-def page_home() -> FileResponse:
-    return _page()
-
-
-@app.api_route("/posts/new", methods=["GET", "HEAD"], include_in_schema=False)
-def page_new() -> FileResponse:
-    return _page()
-
-
-@app.api_route("/posts/{post_id}", methods=["GET", "HEAD"], include_in_schema=False)
-def page_post(post_id: int) -> FileResponse:
-    return _page()
-
-
-@app.api_route("/posts/{post_id}/edit", methods=["GET", "HEAD"], include_in_schema=False)
-def page_edit(post_id: int) -> FileResponse:
-    return _page()
+def root() -> dict[str, str]:
+    return {"service": "서비스 쇼케이스 API", "docs": "/api/docs", "mcp": "/mcp", "llms": "/llms.txt"}
 
 
 def _text_template(name: str, request: Request) -> PlainTextResponse:

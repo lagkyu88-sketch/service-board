@@ -35,12 +35,11 @@ def test_topic_particle():
     assert topic("URL") == "URL은(는)"
 
 
-def test_index_and_head(client):
+def test_root_and_head(client):
     r = client.get("/")
-    assert r.status_code == 200 and "text/html" in r.headers["content-type"]
+    assert r.status_code == 200 and r.json()["mcp"] == "/mcp"
     assert "script-src 'self'" in r.headers["content-security-policy"]
     assert client.head("/").status_code == 200  # 링크 점검기
-    assert client.get("/static/app.js").status_code == 200
     assert client.get("/api/health").json() == {"ok": True, "database": "sqlite"}
 
 
@@ -137,8 +136,6 @@ def test_remote_board(live_server):
 
 
 def test_pages_llms_and_instructor_style_api(client, monkeypatch):
-    for path in ("/posts/new", "/posts/1", "/posts/1/edit"):
-        assert client.get(path).status_code == 200
     llms = client.get("/llms.txt")
     assert llms.status_code == 200 and "서비스 쇼케이스" in llms.text and "{{SITE}}" not in llms.text
     assert "llms.txt" in client.get("/prompt.txt").text
@@ -171,3 +168,27 @@ def test_list_has_summary(client):
     client.post("/api/posts", json=SERVICE)
     post = client.get("/api/posts").json()["posts"][0]
     assert post["summary"] == SERVICE["description"][:300]
+
+
+def test_remote_mcp_endpoint(client):
+    """/mcp: 원격 MCP(streamable HTTP, stateless JSON)로 도구 목록과 호출이 동작합니다."""
+    headers = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
+    with TestClient(api.app) as c:  # lifespan(세션 매니저) 실행
+        init = c.post("/mcp", headers=headers, json={
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}},
+        })
+        assert init.status_code == 200, init.text
+        assert init.json()["result"]["serverInfo"]["name"] == "board"
+        tools = c.post("/mcp", headers=headers, json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+        names = {t["name"] for t in tools.json()["result"]["tools"]}
+        assert {"create_post", "list_posts", "get_post", "add_comment"} <= names
+        made = c.post("/mcp", headers=headers, json={"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                      "params": {"name": "create_post", "arguments": SERVICE}})
+        assert made.json()["result"]["isError"] is False
+        # MCP로 쓴 글이 HTTP API에도 보입니다 (같은 저장소)
+        assert c.get("/api/posts").json()["total"] == 1
+        # 다른 사이트에서 브라우저로 부르면 거절
+        bad = c.post("/mcp", headers={**headers, "Origin": "https://evil.example"},
+                     json={"jsonrpc": "2.0", "id": 4, "method": "tools/list"})
+        assert bad.status_code == 403

@@ -1,5 +1,8 @@
-tests/
-.venv/
-.pytest_cache/
+backend/tests/
+backend/.venv/
+backend/.pytest_cache/
+web/node_modules/
+web/dist/
+app/
 *.db
 .claude/

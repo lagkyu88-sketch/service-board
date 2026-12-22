@@ -18,20 +18,31 @@ DEFAULT_DB = Path.home() / ".board-mcp" / "board.db"
 
 mcp = MCPServer(
     name="board",
-    title="웹 서비스 소개 게시판",
+    title="서비스 쇼케이스",
+    website_url="https://service-board-two.vercel.app",
     instructions=(
-        "웹 서비스를 소개하는 게시판입니다. 소개글에는 서비스 이름, 설명, 저자, 깃허브 링크, 데모 영상 링크, "
-        "배포 링크가 모두 필수입니다. 하나라도 빠졌으면 작성하기 전에 사용자에게 물어보세요. "
-        "수정·삭제에는 작성 시 입력한 비밀번호가 필요합니다. 게시판 이름(board)으로 글을 분류합니다(기본: free)."
+        "직접 만든 웹 서비스를 소개하는 공개 게시판입니다. 소개글에는 서비스 이름, 설명, 저자, GitHub 링크, 데모 영상 링크, "
+        "배포 링크가 모두 필수입니다. 하나라도 빠졌으면 지어내지 말고 사용자에게 물어보세요. "
+        "공개 사이트이므로 글을 올리거나 고치거나 지우기 전에 6개 항목을 보여 주고 사용자 확인을 받으세요. "
+        "수정·삭제에는 작성 시 정한 비밀번호가 필요합니다. 글 주소는 https://service-board-two.vercel.app/posts/{id} 입니다."
     ),
 )
 
 _store: BoardStore | RemoteBoard | None = None
+_store_provider: Callable[[], BoardStore] | None = None
+
+
+def use_store_provider(provider: Callable[[], BoardStore] | None) -> None:
+    """백엔드(/mcp)에 붙었을 때: HTTP API와 같은 저장소를 쓰게 합니다."""
+    global _store_provider
+    _store_provider = provider
 
 
 def get_store() -> BoardStore | RemoteBoard:
-    """BOARD_API_URL이 있으면 배포된 게시판 API를, 없으면 로컬 SQLite를 씁니다."""
+    """백엔드에 붙어 있으면 백엔드 저장소, BOARD_API_URL이 있으면 배포된 API, 없으면 로컬 SQLite를 씁니다."""
     global _store
+    if _store_provider is not None:
+        return _store_provider()
     if _store is None:
         api_url = os.environ.get("BOARD_API_URL", "").strip()
         _store = RemoteBoard(api_url) if api_url else BoardStore(os.environ.get("BOARD_DB_PATH", DEFAULT_DB))
