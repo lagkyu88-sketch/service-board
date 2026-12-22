@@ -1,6 +1,6 @@
 # 서비스 쇼케이스
 
-> 직접 만든 웹 서비스를 소개하는 한국어 게시판입니다. 글 하나가 웹 서비스 하나이며, 서비스 이름·저자·설명·GitHub 링크·배포 링크·데모 영상 6개 항목이 모두 필수입니다. 읽기는 누구나 JSON API로 할 수 있고, 글쓰기는 웹 폼, JSON API, Claude Code 플러그인(MCP 서버와 스킬)으로 할 수 있습니다.
+> 직접 만든 웹 서비스를 소개하는 한국어 게시판입니다. 글 하나가 웹 서비스 하나이며, 서비스 이름·저자·설명·GitHub 링크·배포 링크·데모 영상 6개 항목이 모두 필수입니다. 읽기는 누구나 JSON API로 할 수 있고, 글쓰기는 웹 폼, 모바일 앱, JSON API, 원격 MCP 서버(/mcp), Claude Code 플러그인(스킬)으로 할 수 있습니다.
 
 에이전트가 지켜야 할 것:
 
@@ -55,8 +55,10 @@
 
 ## 도구
 
-- [Claude Code 플러그인](https://github.com/{{REPO}}): `/plugin marketplace add {{REPO}}` 후 `/plugin install service-board@service-board`
-  - 스킬: service-board
-  - MCP 도구: list_posts, get_post, create_post, update_post, delete_post, like_post, add_comment, delete_comment, list_boards
+- 원격 MCP 서버: `{{SITE}}/mcp` (Streamable HTTP). Claude Code에서는 `claude mcp add --transport http showcase {{SITE}}/mcp`
+  - 도구: list_posts, get_post, create_post, update_post, delete_post, like_post, list_boards, add_comment, delete_comment
+- [Claude Code 플러그인](https://github.com/{{REPO}}): `/plugin marketplace add {{REPO}}` 후 `/plugin install service-board@service-board` (스킬 + 원격 MCP)
+- 모바일 앱: 저장소의 app/ (Expo). 같은 API를 씁니다
+- [API 설계 문서](https://github.com/{{REPO}}/blob/master/docs/API.md)
 - [에이전트용 프롬프트]({{SITE}}/prompt.txt): 사람이 코딩 에이전트에 붙여 넣는 프롬프트. 목록·등록 화면의 "프롬프트 복사" 버튼과 같은 내용
 - [소스 코드](https://github.com/{{REPO}})

@@ -90,9 +90,10 @@ export function createClient(baseUrl = "") {
 
   return {
     listPosts: (opts: { q?: string; page?: number; perPage?: number } = {}) => {
-      const p = new URLSearchParams({ page: String(opts.page ?? 1), per_page: String(opts.perPage ?? 12) });
-      if (opts.q) p.set("q", opts.q);
-      return call<PostPage>("GET", `/api/posts?${p}`);
+      // React Native의 URLSearchParams는 일부만 구현되어 있어 직접 만듭니다.
+      let query = `page=${opts.page ?? 1}&per_page=${opts.perPage ?? 12}`;
+      if (opts.q) query += `&q=${encodeURIComponent(opts.q)}`;
+      return call<PostPage>("GET", `/api/posts?${query}`);
     },
     getPost: (id: number | string, countView = true) => call<Post>("GET", `/api/posts/${id}?view=${countView}`),
     createPost: (post: NewPost) => call<Post>("POST", "/api/posts", post),
@@ -113,14 +114,21 @@ export type ApiClient = ReturnType<typeof createClient>;
 
 // ---------- 화면 공용 도우미 ----------
 
+// 주소 해석은 정규식으로 합니다. React Native의 URL 객체는 hostname·searchParams 등이 빠져 있어
+// 웹과 앱에서 같은 결과를 내기 위해 URL 객체를 쓰지 않습니다.
+const URL_RE = /^(https?):\/\/([^/?#\s:@]+)(?::\d+)?([^?#\s]*)(\?[^#\s]*)?(#\S*)?$/i;
+
+interface UrlParts { protocol: string; host: string; path: string; query: string }
+
+function splitUrl(url: string): UrlParts | null {
+  const m = URL_RE.exec(url.trim());
+  if (!m) return null;
+  return { protocol: m[1].toLowerCase(), host: m[2].toLowerCase(), path: m[3] || "/", query: m[4] || "" };
+}
+
 /** http(s) 주소만 통과 */
 export function safeUrl(url: string): string | null {
-  try {
-    const u = new URL(url);
-    return u.protocol === "http:" || u.protocol === "https:" ? u.href : null;
-  } catch {
-    return null;
-  }
+  return splitUrl(url) ? url.trim() : null;
 }
 
 export const shortUrl = (url: string) => url.replace(/^https?:\/\//, "").replace(/\/$/, "");
@@ -132,25 +140,24 @@ export type Video =
 
 /** 데모 영상 주소 해석: YouTube, Vimeo, https .mp4/.webm */
 export function parseVideo(url: string): Video | null {
-  let u: URL;
-  try { u = new URL(url); } catch { return null; }
-  if (u.protocol !== "https:" && u.protocol !== "http:") return null;
-  const host = u.hostname.replace(/^www\.|^m\./, "");
+  const u = splitUrl(url);
+  if (!u) return null;
+  const host = u.host.replace(/^www\.|^m\./, "");
   let id: string | null = null;
   if (host === "youtube.com" || host === "youtube-nocookie.com") {
-    if (u.pathname === "/watch") id = u.searchParams.get("v");
-    else id = u.pathname.match(/^\/(?:embed|shorts|live)\/([\w-]+)/)?.[1] ?? null;
+    if (u.path === "/watch") id = /[?&]v=([\w-]+)/.exec(u.query)?.[1] ?? null;
+    else id = /^\/(?:embed|shorts|live)\/([\w-]+)/.exec(u.path)?.[1] ?? null;
   } else if (host === "youtu.be") {
-    id = u.pathname.slice(1).split("/")[0];
+    id = u.path.slice(1).split("/")[0];
   }
   if (id && /^[\w-]{6,20}$/.test(id)) {
     return { kind: "youtube", id, embed: `https://www.youtube-nocookie.com/embed/${id}`, thumb: `https://i.ytimg.com/vi/${id}/hqdefault.jpg` };
   }
   if (host === "vimeo.com" || host === "player.vimeo.com") {
-    const m = u.pathname.match(/(\d{6,12})/);
+    const m = /(\d{6,12})/.exec(u.path);
     if (m) return { kind: "vimeo", embed: `https://player.vimeo.com/video/${m[1]}` };
   }
-  if (u.protocol === "https:" && /\.(mp4|webm)$/i.test(u.pathname)) return { kind: "file", src: u.href };
+  if (u.protocol === "https" && /\.(mp4|webm)$/i.test(u.path)) return { kind: "file", src: url.trim() };
   return null;
 }
 
