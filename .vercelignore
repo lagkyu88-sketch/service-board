@@ -1,0 +1,5 @@
+tests/
+.venv/
+.pytest_cache/
+*.db
+.claude/

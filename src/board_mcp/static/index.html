@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>서비스 쇼케이스 · 웹 서비스 소개 게시판</title>
+  <meta name="description" content="직접 만든 웹 서비스를 깃허브, 데모 영상, 배포 링크와 함께 소개하는 게시판">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#/">서비스 쇼케이스</a>
+    <nav>
+      <a href="#/" class="navlink">목록</a>
+      <a href="#/new" class="btn btn-primary">소개글 쓰기</a>
+    </nav>
+  </header>
+  <main id="app" aria-live="polite"><p class="muted">불러오는 중…</p></main>
+
+  <dialog id="pw-dialog">
+    <form method="dialog" id="pw-form">
+      <h2 id="pw-title">비밀번호 확인</h2>
+      <p id="pw-desc" class="muted"></p>
+      <label for="pw-input">비밀번호</label>
+      <input id="pw-input" type="password" autocomplete="current-password" required minlength="4">
+      <p id="pw-error" class="error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="btn" id="pw-cancel">취소</button>
+        <button type="submit" class="btn btn-danger" id="pw-ok">확인</button>
+      </div>
+    </form>
+  </dialog>
+  <footer class="footer muted">웹 서비스 소개 게시판 · <a href="/api/docs">API 문서</a></footer>
+</body>
+</html>
