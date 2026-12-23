@@ -4,6 +4,33 @@ import { api, formatDate, shortUrl, type Post } from "../api.ts";
 import { ErrorPanel, Loading, usePageTitle } from "../App.tsx";
 import ExternalLink from "../components/ExternalLink.tsx";
 import VideoPlayer from "../components/VideoPlayer.tsx";
+import VerifiedBadge from "../components/VerifiedBadge.tsx";
+import { useAuth } from "../auth.tsx";
+
+/** 내 글 삭제: 비밀번호 없이 한 번 더 확인만 받습니다. */
+function OwnerDeleteBox({ postId }: { postId: number }) {
+  const navigate = useNavigate();
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  async function remove() {
+    setBusy(true); setError(null);
+    try { await api.deletePost(postId); navigate("/"); }
+    catch (ex) { setError((ex as Error).message); }
+    finally { setBusy(false); }
+  }
+  return (
+    <details className="delete">
+      <summary className="btn btn-danger-text">삭제</summary>
+      <div className="delete-box">
+        <div className="row">
+          <span>이 소개글과 댓글을 모두 지웁니다.</span>
+          <button className="btn btn-primary" type="button" onClick={() => void remove()} disabled={busy}>삭제 확인</button>
+        </div>
+        {error && <p className="error" role="alert">{error}</p>}
+      </div>
+    </details>
+  );
+}
 
 /** 삭제: 버튼을 누르면 그 자리에서 비밀번호 칸이 열리고, 오류도 그 아래에 보여 줍니다. */
 function DeleteBox({ postId }: { postId: number }) {
@@ -43,6 +70,7 @@ function DeleteBox({ postId }: { postId: number }) {
 }
 
 function Comments({ post, onAdded }: { post: Post; onAdded: () => void }) {
+  const { user } = useAuth();
   const [author, setAuthor] = useState("");
   const [content, setContent] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -67,13 +95,23 @@ function Comments({ post, onAdded }: { post: Post; onAdded: () => void }) {
       <h2>댓글 {post.comments.length}</h2>
       {post.comments.map((c) => (
         <div className="comment" key={c.id}>
-          <div><b>{c.author}</b><span className="muted"> · {formatDate(c.created_at)}</span></div>
+          <div className="comment-head">
+            <span><b>{c.author}</b>{c.verified && <VerifiedBadge />}<span className="muted"> · {formatDate(c.created_at)}</span></span>
+            {c.mine && (
+              <button className="btn btn-small btn-danger-text" type="button"
+                onClick={() => { if (window.confirm("이 댓글을 지울까요?")) api.deleteComment(c.id).then(onAdded).catch((e) => setError(e.message)); }}>
+                삭제
+              </button>
+            )}
+          </div>
           <p>{c.content}</p>
         </div>
       ))}
       <form className="comment-form" onSubmit={submit}>
-        <input placeholder="이름 (비우면 익명)" aria-label="이름 (비우면 익명)" maxLength={50} value={author}
-          onChange={(e) => setAuthor(e.target.value)} />
+        {user
+          ? <p className="muted comment-as"><b>{user.name}</b> 이름으로 댓글을 답니다.</p>
+          : <input placeholder="이름 (비우면 익명)" aria-label="이름 (비우면 익명)" maxLength={50} value={author}
+              onChange={(e) => setAuthor(e.target.value)} />}
         <textarea placeholder="써 본 소감이나 피드백을 남겨 주세요" aria-label="댓글 내용" required maxLength={2000}
           value={content} onChange={(e) => setContent(e.target.value)} />
         {error && <p className="error" role="alert">{error}</p>}
@@ -108,7 +146,7 @@ export default function DetailPage() {
       <article className="panel detail">
         <h1>{post.title}</h1>
         <div className="meta">
-          <span>저자 <b>{post.author}</b></span>
+          <span>저자 <b>{post.author}</b>{post.verified && <VerifiedBadge />}</span>
           <span>{formatDate(post.created_at)}</span>
           <span>조회 {post.views}</span>
         </div>
@@ -122,8 +160,8 @@ export default function DetailPage() {
         <p className="desc">{post.description}</p>
         <div className="actions">
           <Link className="btn" to="/">목록</Link>
-          <Link className="btn" to={`/posts/${post.id}/edit`}>수정</Link>
-          <DeleteBox postId={post.id} />
+          {(!post.verified || post.mine) && <Link className="btn" to={`/posts/${post.id}/edit`}>수정</Link>}
+          {post.mine ? <OwnerDeleteBox postId={post.id} /> : !post.verified && <DeleteBox postId={post.id} />}
         </div>
       </article>
       <Comments post={post} onAdded={() => load(false)} />

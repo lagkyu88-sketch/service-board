@@ -192,3 +192,15 @@ def test_remote_mcp_endpoint(client):
         bad = c.post("/mcp", headers={**headers, "Origin": "https://evil.example"},
                      json={"jsonrpc": "2.0", "id": 4, "method": "tools/list"})
         assert bad.status_code == 403
+
+
+def test_monitoring_scrubs_secrets(monkeypatch):
+    from board_mcp import monitoring
+
+    monkeypatch.delenv("SENTRY_DSN", raising=False)
+    assert monitoring.init() is False
+    event = {"request": {"headers": {"X-Post-Password": "1234", "Cookie": "sb_session=x", "Accept": "json"},
+                         "cookies": {"sb_session": "x"}, "data": {"password": "1234"}}}
+    out = monitoring.scrub(event)["request"]
+    assert out["headers"] == {"X-Post-Password": "[Filtered]", "Cookie": "[Filtered]", "Accept": "json"}
+    assert "cookies" not in out and "data" not in out

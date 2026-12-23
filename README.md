@@ -75,7 +75,23 @@ vercel deploy --prod
 ```
 
 - `vercel.json`의 `services`로 `web`(Vite)과 `backend`(FastAPI)를 함께 배포하고, `rewrites`로 `/api`, `/mcp`, `/llms.txt`, `/prompt.txt`, `/static`은 backend로, 나머지는 web으로 보냅니다.
-- 환경 변수: `DATABASE_URL`(Neon 연동이 설정), `ADMIN_TOKEN`(관리자 삭제·수정용, 선택)
+- 환경 변수
+
+| 이름 | 용도 |
+|---|---|
+| `DATABASE_URL` | Neon Postgres (Vercel 연동이 설정, 풀링 주소) |
+| `ADMIN_TOKEN` | 관리자 삭제·수정 (선택) |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SESSION_SECRET` | Google 로그인 (셋 다 있어야 켜짐) |
+| `SENTRY_DSN` | 오류 추적 (선택) |
+| `BOARD_AUTO_MIGRATE` | `0`이면 시작할 때 마이그레이션을 건너뜀 (기본 `1`) |
+
+## 운영 구성
+
+- **DB 연결**: SQLAlchemy 엔진이 연결 풀(인스턴스당 2+3, `pool_pre_ping`)을 관리합니다. Neon 풀러(pgbouncer)와 맞도록 서버측 prepared statement는 끕니다.
+- **마이그레이션**: Alembic (`backend/src/board_mcp/migrations/`). 앱이 DB를 열 때 head까지 자동 적용하고, Postgres에서는 advisory lock으로 여러 인스턴스가 동시에 돌리지 않게 합니다. 새 마이그레이션: `cd backend && uv run alembic revision -m "설명"`.
+- **CI**: GitHub Actions(`.github/workflows/ci.yml`)가 push·PR마다 백엔드 테스트(SQLite + 실제 Postgres 17)와 웹 타입 검사·빌드를 돌립니다.
+- **오류 추적**: `SENTRY_DSN`이 있으면 Sentry로 보냅니다. 글 비밀번호·토큰·쿠키 헤더와 요청 본문은 보내지 않습니다.
+- **Rate limit**: Vercel Firewall 규칙으로 `/api` 쓰기 요청(POST·PATCH·DELETE·PUT)을 IP당 1분 30회로 제한합니다.
 
 ## 보안
 
@@ -83,6 +99,9 @@ vercel deploy --prod
 - 웹은 CSP(`script-src 'self'` 등), `nosniff`, `Referrer-Policy` 헤더를 씁니다.
 - `/mcp`는 브라우저 요청의 `Origin`을 이 사이트와 로컬 개발 주소만 허용합니다.
 - 관리자 토큰은 `hmac.compare_digest`로 비교하고, 설정하지 않으면 관리자 기능이 꺼집니다.
+- 비밀번호는 Argon2id로 저장합니다. 이전 PBKDF2 해시는 맞는 비밀번호로 한 번 쓰이면 Argon2id로 바뀝니다.
+- HTTPS 응답에 HSTS(2년)를 붙입니다.
+- Google 로그인(OIDC): state + PKCE(S256), HMAC 서명한 HttpOnly·Secure·SameSite=Lax 세션 쿠키, 쓰기 요청의 `Origin` 검사, 돌아갈 주소는 사이트 내부 경로만 허용. 응답에는 계정 식별자 대신 `verified`·`mine`만 나갑니다.
 
 ## Windows 참고
 

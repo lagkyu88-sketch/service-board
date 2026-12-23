@@ -15,6 +15,10 @@ export interface PostSummary {
   /** 설명 앞부분(최대 300자) */
   summary: string;
   comment_count: number;
+  /** Google 계정으로 로그인해서 쓴 글 */
+  verified: boolean;
+  /** 지금 로그인한 계정이 쓴 글 */
+  mine: boolean;
 }
 
 export interface Comment {
@@ -23,6 +27,8 @@ export interface Comment {
   author: string;
   content: string;
   created_at: string;
+  verified: boolean;
+  mine: boolean;
 }
 
 export interface Post extends Omit<PostSummary, "summary" | "comment_count"> {
@@ -50,8 +56,15 @@ export interface PostFields {
 }
 
 export interface NewPost extends PostFields {
-  /** 수정·삭제용, 4자 이상 */
-  password: string;
+  /** 수정·삭제용, 4자 이상. Google로 로그인했으면 생략 가능 */
+  password?: string;
+}
+
+export interface AuthUser { name: string; email: string; picture: string }
+export interface AuthState {
+  /** 서버에 Google 로그인이 설정되어 있는지 */
+  enabled: boolean;
+  user: AuthUser | null;
 }
 
 /** API가 돌려준 오류. status: 403 비밀번호, 404 없음, 422 입력값 */
@@ -74,6 +87,7 @@ export function createClient(baseUrl = "") {
         method,
         headers: { Accept: "application/json", ...(body !== undefined ? { "Content-Type": "application/json" } : {}), ...headers },
         body: body !== undefined ? JSON.stringify(body) : undefined,
+        credentials: "same-origin", // 웹: 로그인 세션 쿠키
       });
     } catch {
       throw new ApiError(0, "서버에 연결할 수 없습니다. 인터넷 연결을 확인하세요.");
@@ -97,12 +111,19 @@ export function createClient(baseUrl = "") {
     },
     getPost: (id: number | string, countView = true) => call<Post>("GET", `/api/posts/${id}?view=${countView}`),
     createPost: (post: NewPost) => call<Post>("POST", "/api/posts", post),
-    updatePost: (id: number | string, changes: Partial<PostFields> & { password: string }) =>
+    updatePost: (id: number | string, changes: Partial<PostFields> & { password?: string }) =>
       call<Post>("PATCH", `/api/posts/${id}`, changes),
-    deletePost: (id: number | string, password: string) =>
-      call<void>("DELETE", `/api/posts/${id}`, undefined, { "X-Post-Password": password }),
+    /** password를 비우면 로그인한 작성자 계정으로 삭제합니다. */
+    deletePost: (id: number | string, password?: string) =>
+      call<void>("DELETE", `/api/posts/${id}`, undefined, password ? { "X-Post-Password": password } : {}),
     addComment: (postId: number | string, content: string, author?: string) =>
       call<Comment>("POST", `/api/posts/${postId}/comments`, { content, author: author || undefined }),
+    deleteComment: (commentId: number | string, password?: string) =>
+      call<void>("DELETE", `/api/comments/${commentId}`, undefined, password ? { "X-Post-Password": password } : {}),
+    me: () => call<AuthState>("GET", "/api/auth/me"),
+    logout: () => call<void>("POST", "/api/auth/logout"),
+    /** Google 로그인 페이지 주소. 로그인 뒤 next 경로로 돌아옵니다. */
+    loginUrl: (next = "/") => `${base}/api/auth/google/login?next=${encodeURIComponent(next)}`,
     prompt: async () => {
       const res = await fetch(base + "/prompt.txt");
       return res.text();

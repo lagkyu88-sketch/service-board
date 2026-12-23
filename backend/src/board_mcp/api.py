@@ -5,7 +5,9 @@
 환경 변수
 - DATABASE_URL / POSTGRES_URL 등: Postgres 주소 (Vercel + Neon). 없으면 BOARD_DB_PATH의 SQLite를 씁니다.
 - ADMIN_TOKEN: 관리자 토큰. 설정하지 않으면 관리자 기능은 꺼집니다.
-- SITE_URL: llms.txt·프롬프트에 적을 사이트 주소. 없으면 요청 주소를 씁니다.
+- SITE_URL: llms.txt·프롬프트·로그인 콜백에 쓸 사이트 주소. 없으면 요청 주소를 씁니다.
+- GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, SESSION_SECRET: Google 로그인 (auth.py). 없으면 로그인은 꺼집니다.
+- SENTRY_DSN: 오류 추적 (monitoring.py). 없으면 꺼집니다.
 """
 
 from __future__ import annotations
@@ -26,30 +28,21 @@ from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.routing import Route
 
+from . import auth, monitoring
 from . import server as mcp_server
-from .db import BoardError, BoardStore, Forbidden
+from .db import BoardError, BoardStore, Forbidden, database_target
 
 STATIC_DIR = Path(__file__).parent / "static"
-DEFAULT_DB = Path.home() / ".board-mcp" / "board.db"
-# Neon/Vercel 연동이 쓰는 이름이 여러 가지라 차례로 찾습니다.
-DB_ENV_NAMES = ("DATABASE_URL", "POSTGRES_URL", "DATABASE_URL_UNPOOLED", "POSTGRES_URL_NON_POOLING")
 GITHUB_REPO = "lagkyu88-sketch/service-board"
 
 CSP = (
     "default-src 'self'; "
-    "img-src 'self' data: https://i.ytimg.com https://i.vimeocdn.com; "
+    "img-src 'self' data: https://i.ytimg.com https://i.vimeocdn.com https://lh3.googleusercontent.com; "
     "media-src https: ; "
     "frame-src https://www.youtube-nocookie.com https://player.vimeo.com; "
     "style-src 'self'; script-src 'self'; connect-src 'self'; "
     "base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 )
-
-
-def database_target() -> str:
-    for name in DB_ENV_NAMES:
-        if os.environ.get(name):
-            return os.environ[name]
-    return os.environ.get("BOARD_DB_PATH", str(DEFAULT_DB))
 
 
 @lru_cache(maxsize=1)
@@ -100,11 +93,11 @@ def site_url(request: Request) -> str:
 class PostIn(BaseModel):
     title: str
     description: str
-    author: str
+    author: str | None = None  # 로그인했으면 비울 수 있음(계정 이름 사용)
     github_url: str
     demo_url: str
     deploy_url: str
-    password: str
+    password: str | None = None  # 로그인했으면 선택
     board: str = "free"
 
 
@@ -157,6 +150,8 @@ class RemoteMCP:
             await manager.handle_request(scope, receive, send)
 
 
+monitoring.init()  # SENTRY_DSN이 있을 때만
+
 app = FastAPI(
     title="서비스 쇼케이스 API",
     description="웹(React)·앱(Expo)·MCP가 함께 쓰는 게시판 API. 설계 문서: docs/API.md",
@@ -166,6 +161,7 @@ app = FastAPI(
     redoc_url=None,
 )
 app.router.routes.append(Route("/mcp", endpoint=RemoteMCP(), methods=["GET", "POST", "DELETE"]))
+app.include_router(auth.router)
 
 
 @app.middleware("http")
@@ -175,6 +171,8 @@ async def security_headers(request: Request, call_next):
         response.headers.setdefault("Content-Security-Policy", CSP)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    if request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https":
+        response.headers.setdefault("Strict-Transport-Security", "max-age=63072000; includeSubDomains")
     if request.url.path.startswith("/api/") and request.url.path != "/api/docs":
         response.headers.setdefault("Cache-Control", "no-store")
     return response
@@ -226,6 +224,7 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 # ---------------- 게시글 ----------------
 @app.get("/api/posts")
 def list_posts(
+    request: Request,
     board: str | None = None,
     keyword: str | None = None,
     q: str | None = None,
@@ -234,35 +233,42 @@ def list_posts(
     per_page: int | None = Query(None, ge=1, le=100),
 ) -> dict[str, Any]:
     size = per_page or page_size or 12
-    return get_store().list_posts(board, q if q is not None else keyword, page, size)
+    return get_store().list_posts(board, q if q is not None else keyword, page, size, viewer=auth.owner_of(request))
 
 
 @app.post("/api/posts", status_code=201)
-def create_post(body: PostIn) -> dict[str, Any]:
-    return get_store().create_post(**body.model_dump())
+def create_post(body: PostIn, request: Request) -> dict[str, Any]:
+    user = auth.current_user(request)
+    data = body.model_dump()
+    if user and not (data["author"] or "").strip():
+        data["author"] = user.name
+    return get_store().create_post(**data, owner_id=user.owner_id if user else None)
 
 
 @app.get("/api/posts/{post_id}")
-def get_post(post_id: int, view: bool = True) -> dict[str, Any]:
-    return get_store().get_post(post_id, increase_views=view)
+def get_post(post_id: int, request: Request, view: bool = True) -> dict[str, Any]:
+    return get_store().get_post(post_id, increase_views=view, viewer=auth.owner_of(request))
 
 
 @app.patch("/api/posts/{post_id}")
 def update_post(
     post_id: int,
     body: PostPatch,
+    request: Request,
     x_post_password: str | None = Header(default=None),
     x_admin_token: str | None = Header(default=None),
     authorization: str | None = Header(default=None),
 ) -> dict[str, Any]:
     changes = body.model_dump(exclude={"password"}, exclude_none=True)
     admin = require_admin(admin_token_from(x_admin_token, authorization))
-    return get_store().update_post(post_id, body.password or x_post_password, admin=admin, **changes)
+    return get_store().update_post(post_id, body.password or x_post_password, admin=admin,
+                                   owner_id=auth.owner_of(request), **changes)
 
 
 @app.delete("/api/posts/{post_id}", status_code=204)
 def delete_post(
     post_id: int,
+    request: Request,
     body: PasswordIn | None = None,
     x_post_password: str | None = Header(default=None),
     x_admin_token: str | None = Header(default=None),
@@ -271,7 +277,8 @@ def delete_post(
     if require_admin(admin_token_from(x_admin_token, authorization)):
         get_store().delete_post(post_id, admin=True)
     else:
-        get_store().delete_post(post_id, (body.password if body and body.password else x_post_password))
+        get_store().delete_post(post_id, (body.password if body and body.password else x_post_password),
+                                owner_id=auth.owner_of(request))
     return Response(status_code=204)
 
 
@@ -287,13 +294,17 @@ def list_boards() -> list[dict[str, Any]]:
 
 # ---------------- 댓글 ----------------
 @app.post("/api/posts/{post_id}/comments", status_code=201)
-def add_comment(post_id: int, body: CommentIn) -> dict[str, Any]:
-    return get_store().add_comment(post_id, body.content, body.author, body.password)
+def add_comment(post_id: int, body: CommentIn, request: Request) -> dict[str, Any]:
+    user = auth.current_user(request)
+    author = body.author if (body.author or "").strip() else (user.name if user else None)
+    return get_store().add_comment(post_id, body.content, author, body.password,
+                                   owner_id=user.owner_id if user else None)
 
 
 @app.delete("/api/comments/{comment_id}", status_code=204)
 def delete_comment(
     comment_id: int,
+    request: Request,
     body: PasswordIn | None = None,
     x_post_password: str | None = Header(default=None),
     x_admin_token: str | None = Header(default=None),
@@ -302,5 +313,6 @@ def delete_comment(
     if require_admin(admin_token_from(x_admin_token, authorization)):
         get_store().delete_comment(comment_id, admin=True)
     else:
-        get_store().delete_comment(comment_id, (body.password if body and body.password else x_post_password))
+        get_store().delete_comment(comment_id, (body.password if body and body.password else x_post_password),
+                                   owner_id=auth.owner_of(request))
     return Response(status_code=204)

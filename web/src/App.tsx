@@ -3,6 +3,7 @@ import { Link, Route, Routes, useLocation } from "react-router-dom";
 import ListPage from "./pages/ListPage.tsx";
 import DetailPage from "./pages/DetailPage.tsx";
 import PostFormPage from "./pages/PostFormPage.tsx";
+import { AccountMenu, LoginErrorBanner } from "./auth.tsx";
 
 export function usePageTitle(title: string | null) {
   useEffect(() => {
@@ -18,9 +19,13 @@ export default function App() {
     <>
       <header className="topbar">
         <Link className="brand" to="/">서비스 쇼케이스</Link>
-        <Link className="btn btn-primary" to="/posts/new">서비스 등록</Link>
+        <nav className="topnav">
+          <AccountMenu />
+          <Link className="btn btn-primary" to="/posts/new">서비스 등록</Link>
+        </nav>
       </header>
       <main aria-live="polite">
+        <LoginErrorBanner />
         <Routes>
           <Route path="/" element={<ListPage />} />
           <Route path="/posts/new" element={<PostFormPage />} />

@@ -51,7 +51,9 @@
 | `github_url` | string | 필수, `https://github.com/...`만 |
 | `deploy_url` | string | 필수, http(s) |
 | `demo_url` | string | 필수, http(s). YouTube·Vimeo·https `.mp4`/`.webm`은 화면에서 바로 재생 |
-| `password` | string | 쓰기 전용, 4~100자. 응답에 나오지 않음(PBKDF2 해시로 저장) |
+| `password` | string | 쓰기 전용, 4~100자. Google로 로그인한 요청이면 생략 가능. 응답에 나오지 않음(Argon2id 해시로 저장) |
+| `verified` | boolean | Google 계정으로 로그인해서 쓴 글 |
+| `mine` | boolean | 지금 로그인한 계정이 쓴 글 (그 계정은 비밀번호 없이 수정·삭제) |
 | `views`, `likes` | number | 조회수, 좋아요 |
 | `created_at`, `updated_at` | string | ISO 8601 |
 
@@ -64,7 +66,8 @@
 | `id`, `post_id` | number | |
 | `content` | string | 필수, 2,000자 이내 |
 | `author` | string | 비우면 `"익명"` |
-| `password` | string | 선택. 주면 나중에 직접 지울 수 있고, 비우면 관리자만 지울 수 있음 |
+| `password` | string | 선택. 주면 나중에 직접 지울 수 있고, 비우면 관리자만 지울 수 있음 (로그인했으면 그 계정으로 지움) |
+| `verified`, `mine` | boolean | Post와 같음 |
 
 ## 엔드포인트
 
@@ -80,6 +83,12 @@
 | DELETE | `/api/comments/{id}` | 댓글 삭제. 헤더 `X-Post-Password` 또는 본문 `{password}` | 204 |
 | GET | `/api/boards` | 분류별 글 수 | 200 |
 | GET/HEAD | `/api/health` | 상태 확인 `{ok, database}` | 200 |
+| GET | `/api/auth/me` | 로그인 상태 `{enabled, user: {name, email, picture} \| null}` | 200 |
+| GET | `/api/auth/google/login?next=/경로` | Google 로그인 화면으로 이동. 끝나면 `next`(사이트 내부 경로)로 돌아옴 | 302 |
+| GET | `/api/auth/google/callback` | Google이 돌려보내는 주소 (직접 부르지 않음) | 302 |
+| POST | `/api/auth/logout` | 로그아웃 | 204 |
+
+로그인은 웹 전용 쿠키 세션입니다. 앱·MCP는 지금처럼 비밀번호를 씁니다. `/api` 쓰기 요청은 IP당 1분 30회로 제한되며, 넘으면 429를 받습니다.
 
 ### 예시
 

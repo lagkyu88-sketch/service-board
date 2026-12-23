@@ -123,3 +123,23 @@ form.post-form textarea { min-height: 220px; }
   .listbar input { width: 100%; max-width: none; }
   .listbar form { flex: 1; }
 }
+
+/* ---------- Google 로그인 ---------- */
+.topnav { display: flex; align-items: center; gap: 10px; }
+.btn-google { gap: 8px; background: #fff; border: 1px solid var(--line); color: var(--ink); font-weight: 600; }
+.btn-small { padding: 5px 10px; font-size: 13px; }
+.account { display: flex; align-items: center; gap: 8px; }
+.avatar { width: 30px; height: 30px; border-radius: 50%; object-fit: cover; flex: none; }
+.avatar-text { display: inline-flex; align-items: center; justify-content: center; background: var(--line); font-weight: 700; }
+.account-name { font-weight: 600; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.verified { display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 999px; font-size: 12px; font-weight: 600;
+  color: #1a5fd0; background: #e8f0fe; vertical-align: 1px; }
+.owner-note { margin: 0; padding: 10px 12px; border-radius: 8px; background: #f1f6ff; color: var(--ink); font-size: 14px; }
+.linklike { background: none; border: 0; padding: 0; font: inherit; color: var(--primary, #2453d6); text-decoration: underline; cursor: pointer; }
+.banner { margin: 0 0 16px; padding: 10px 14px; border-radius: 8px; background: #fdecea; }
+.comment-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.comment-as { margin: 0; font-size: 14px; }
+@media (max-width: 640px) {
+  .account-name { display: none; }
+  .btn-google { padding: 7px 10px; }
+}

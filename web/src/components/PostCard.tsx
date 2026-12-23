@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import { formatDate, parseVideo, type PostSummary } from "../api.ts";
 import ExternalLink from "./ExternalLink.tsx";
+import VerifiedBadge from "./VerifiedBadge.tsx";
 
 function Thumb({ post }: { post: PostSummary }) {
   const v = parseVideo(post.demo_url);
@@ -25,7 +26,7 @@ export default function PostCard({ post }: { post: PostSummary }) {
       <Thumb post={post} />
       <div className="body">
         <h2><Link to={`/posts/${post.id}`}>{post.title}</Link></h2>
-        <div className="meta">{post.author} · {formatDate(post.created_at)}</div>
+        <div className="meta">{post.author}{post.verified && <VerifiedBadge />} · {formatDate(post.created_at)}</div>
         <p className="excerpt">{(post.summary ?? "").replace(/\s+/g, " ").trim()}</p>
         <div className="foot">
           <ExternalLink href={post.deploy_url}>서비스 열기 ↗</ExternalLink>
